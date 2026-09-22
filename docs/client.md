@@ -3,7 +3,7 @@
 Cette partie de la spécification technique décrit l'architecture retenue pour le client Java/JavaFX de la plateforme de recommandations. Conformément aux points de vigilance de l'orientation d'architecture, elle vise en particulier à séparer clairement l'interface graphique des traitements réseau et métier, à ne jamais bloquer l'interface pendant une communication avec le serveur, et à organiser le code du client de façon lisible et testable. Le serveur en C reste seul décisionnaire : le client ne fait que demander des actions et afficher les résultats qu'il reçoit ; il n'accède jamais directement à PostgreSQL ni à la blockchain.
 
 
-## 1.Adopter le patron d'architecture MVC (Modèle - Vue - Contrôleur)
+## 1. Adopter le patron d'architecture MVC (Modèle - Vue - Contrôleur)
 
 Le cahier des charges impose que « l'interface JavaFX reste séparée des traitements réseau et métier ». Le patron Modèle-Vue-Contrôleur (MVC) répond directement à cette exigence en isolant trois responsabilités distinctes au sein du client :
 
@@ -18,35 +18,35 @@ Ce découpage présente trois intérêts directs pour le projet. D'abord, il ren
 Le MVC est complété, côté client, par une quatrième responsabilité qui n'a pas d'équivalent direct côté serveur : la couche réseau (NetworkClient), détaillée en section 3. Cette couche n'est pas un « Contrôleur » au sens MVC : elle ne connaît ni la Vue ni les événements utilisateur. Son rôle est de gérer les échanges avec le serveur et de fournir au Contrôleur une interface permettant d'envoyer et de recevoir les données.
 
 
-## 2.Modéliser les données côté client (le modèle)
+## 2. Modéliser les données côté client (le modèle)
 
 Le client ne fait pas autorité sur l'état de la plateforme - c'est le serveur qui tient ce rôle, conformément au cahier des charges. Les classes du Modèle ne sont donc pas des entités métier complètes : ce sont des objets Java simples (POJO), qui reflètent temporairement l'état communiqué par le serveur et qui sont mis à jour à chaque message reçu. Elles ne contiennent aucune règle de validation métier (celles-ci restent du ressort exclusif du serveur) : elles portent uniquement les données nécessaires à l'affichage.
 
 
-# 2.1.Classe Carte
+# 2.1. Classe Carte
 
 Reprend les attributs minimaux imposés par le cahier des charges pour une carte : identifiant, propriétaire courant, créateur, statut et données décrivant l'objet recommandé, ainsi qu'une valeur calculée côté serveur et simplement reflétée côté client.
 
 | Attribut | Type | Description |
 |---|---|---|
-| id | String | Identifiant unique généré par le serveur à la création. |
+| id | int | Identifiant unique généré par le serveur à la création. |
 | titre | String | Libellé de l'objet recommandé (nom de la ville). |
 | description | String | Texte détaillant la ville. |
-| proprietaireId | String | Identifiant de l'utilisateur propriétaire courant. |
+| proprietaireId | int | Identifiant de l'utilisateur propriétaire courant. |
 | createurId | String | Identifiant de l'utilisateur créateur d'origine. |
-| statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE — reflète l'état côté serveur. |
+| statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE - reflète l'état côté serveur. |
 | valeur | double | Valeur de la carte telle que calculée et transmise par le serveur. |
 
 
-# 2.2.Classe Utilisateur
+# 2.2. Classe Utilisateur
 
 Permet de lister les utilisateurs connectés et de suivre leurs actions dans le tableau de bord.
 
 | Attribut | Type | Description |
 |---|---|---|
-| id | String | Identifiant unique de l'utilisateur.|
+| id | int | Identifiant unique de l'utilisateur.|
 | pseudo | String | Nom affiché dans l'interface.|
-| valeur | double | Score de réputation calculé par le serveur (ex. : cartes possédées, recommandations reçues). |
+| valeur | int | Score de réputation calculé par le serveur (ex. : cartes possédées, recommandations reçues). |
 | connecte | boolean | Indique si l'utilisateur est actuellement connecté au serveur. |
 
 
@@ -56,11 +56,12 @@ Score de réputation calculé par le serveur (ex. : cartes possédées, recomman
 
 | Attribut | Type | Description |
 |---|---|---|
-| id | String | Identifiant unique de la battle. |
-| carteAId / carteBId | String | Identifiants des deux cartes confrontées. |
+| id | int | Identifiant unique de la battle. |
+| carteAId / carteBId | int | Identifiants des deux cartes confrontées. |
 | votesA / votesB | int | Nombre de votes reçus par chaque carte. |
 | tempsRestant | int | Temps restant avant la clôture du vote, en secondes. |
 | etat | EtatBattle (enum) | EN_COURS ou TERMINEE. |
+| idGagnant | int | Identifiant de la carte ayant remporté la battle (null si en cours). |
 
 
 # 2.4. Classe Recommandation
@@ -69,9 +70,9 @@ Lie un utilisateur à une carte et permet de retrouver, côté client, les carte
 
 | Attribut    | Type    | Description                                      |
 |-------------|---------|--------------------------------------------------|
-| id          | String  | Identifiant unique de la recommandation.        |
-| utilisateurId | String | Utilisateur ayant émis la recommandation.       |
-| carteId     | String  | Carte recommandée.                               |
+| id          | int  | Identifiant unique de la recommandation.        |
+| utilisateurId | int | Utilisateur ayant émis la recommandation.       |
+| carteId     | int  | Carte recommandée.                               |
 | horodatage  | long    | Date/heure de l'action, reçue du serveur.        |
 | active      | boolean | false si la recommandation a été annulé par l'utilisateur. |
 
@@ -82,9 +83,16 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 
 | Attribut     | Type                | Description                                      |
 |--------------|---------------------|--------------------------------------------------|
-| id           | String              | Identifiant unique de l'action.                  |
-| carteId      | String              | Carte concernée.                                 |
-| utilisateurId | String             | Utilisateur à l'origine de la demande.           |
+| id           | int              | Identifiant unique de l'action.                  |
+| carteId      | int              | Carte concernée.                                 |
+| utilisateurId | int             | Utilisateur à l'origine de la demande.           |
 | type         | TypeAction (enum)   | LEGITIMATION, REVENDICATION ou AUTHENTIFICATION. |
 | statut       | StatutAction (enum) | EN_ATTENTE, ACCEPTEE ou REFUSEE.                 |
 | horodatage   | long                | Date/heure de l'action, reçue du serveur.        |
+
+
+# 2.6. Diagramme de classes
+
+ --> A ajouté Diagramme de Classes - Modèle du client
+
+
