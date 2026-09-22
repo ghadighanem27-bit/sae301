@@ -30,11 +30,11 @@ L'architecture s'articule autour des composants suivants :
 
 **Choix de l'hébergement sur Azure**
 
-    Plutôt que de déployer notre serveur sur un poste physique ou sur un serveur partagé (comme Linserv), nous avons privilégié une machine virtuelle sur le cloud Azure. Cette solution nous offre un contrôle total sur l'environnement d'exécution et facilite grandement le travail collaboratif à distance. Elle nous a notamment permis de démarrer et d'arrêter le serveur à la demande pour nos sessions de développement et de test.
+>Plutôt que de déployer notre serveur sur un poste physique ou sur un serveur partagé (comme Linserv), nous avons privilégié une machine virtuelle sur le cloud Azure. Cette solution nous offre un contrôle total sur l'environnement d'exécution et facilite grandement le travail collaboratif à distance. Elle nous a notamment permis de démarrer et d'arrêter le serveur à la demande pour nos sessions de développement et de test.
 
 **Sélection de PostgreSQL et de son interface**
 
-    Pour la gestion de la base de données, notre choix s'est naturellement porté sur PostgreSQL. Il s'agit non seulement de l'un des systèmes de gestion de bases de données relationnelles les plus robustes et utilisés sur le marché, mais également de l'outil que notre équipe maîtrise le mieux. Afin de gagner en efficacité, nous avons intégré une interface graphique (pgAdmin) permettant une administration visuelle, intuitive et beaucoup plus pratique de nos tables et de nos données.
+>Pour la gestion de la base de données, notre choix s'est naturellement porté sur PostgreSQL. Il s'agit non seulement de l'un des systèmes de gestion de bases de données relationnelles les plus robustes et utilisés sur le marché, mais également de l'outil que notre équipe maîtrise le mieux. Afin de gagner en efficacité, nous avons intégré une interface graphique (pgAdmin) permettant une administration visuelle, intuitive et beaucoup plus pratique de nos tables et de nos données.
 
 ## 2. Architecture logicielle du serveur C
 
@@ -72,11 +72,11 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 **La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
 
-    Bien que la mise en place d'un serveur multitâche soit imposée pour traiter les requêtes en parallèle, l'organisation interne du code source C a été laissée à notre discrétion. Nous avons opté pour une architecture modulaire reposant sur une séparation stricte des responsabilités à travers trois composants : le module Réseau (gestion des sockets), le module Parser (décodage des requêtes) et le module Contrôleur (application des règles métier et de la logique applicative). Ce découpage structurel rend le code nettement plus lisible et testable, en évitant l'écueil des fonctions monolithiques pour respecter la contrainte de qualité limitant chaque fonction à un maximum de 200 lignes.
+>Bien que la mise en place d'un serveur multitâche soit imposée pour traiter les requêtes en parallèle, l'organisation interne du code source C a été laissée à notre discrétion. Nous avons opté pour une architecture modulaire reposant sur une séparation stricte des responsabilités à travers trois composants : le module Réseau (gestion des sockets), le module Parser (décodage des requêtes) et le module Contrôleur (application des règles métier et de la logique applicative). Ce découpage structurel rend le code nettement plus lisible et testable, en évitant l'écueil des fonctions monolithiques pour respecter la contrainte de qualité limitant chaque fonction à un maximum de 200 lignes.
 
 **L'utilisation de libpq**
 
-    Pour assurer la sauvegarde et la restauration du contexte vers PostgreSQL, nous avons intégré la bibliothèque native libpq. En tant qu'API officielle pour le langage C, elle s'impose comme la solution la plus standard et robuste pour s'interfacer avec ce gestionnaire de base de données. Elle offre des performances optimales et permet d'exécuter des requêtes SQL de façon asynchrone. Cette approche non bloquante est indispensable pour garantir que la boucle principale du serveur puisse continuer à accepter et traiter les actions des autres utilisateurs sans subir de latence lors des accès à la base.
+>Pour assurer la sauvegarde et la restauration du contexte vers PostgreSQL, nous avons intégré la bibliothèque native libpq. En tant qu'API officielle pour le langage C, elle s'impose comme la solution la plus standard et robuste pour s'interfacer avec ce gestionnaire de base de données. Elle offre des performances optimales et permet d'exécuter des requêtes SQL de façon asynchrone. Cette approche non bloquante est indispensable pour garantir que la boucle principale du serveur puisse continuer à accepter et traiter les actions des autres utilisateurs sans subir de latence lors des accès à la base.
 
 ## 3. Organisation des structures de données en mémoire (RAM)
 
@@ -116,15 +116,15 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 **Structure de contrôle en O(1)**
 
-    L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur dernier_bloc a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
+>L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur dernier_bloc a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
 
 **Groupement dynamique des transactions**
 
-    L'utilisation d'un tableau dynamique (Transaction*) plutôt que d'une action unique par bloc offre la capacité de regrouper plusieurs requêtes en attente. Ce regroupement optimise les ressources de la machine virtuelle lors du calcul de la preuve de travail SHA-256.
+>L'utilisation d'un tableau dynamique (Transaction*) plutôt que d'une action unique par bloc offre la capacité de regrouper plusieurs requêtes en attente. Ce regroupement optimise les ressources de la machine virtuelle lors du calcul de la preuve de travail SHA-256.
 
 **Sécurité et prévisibilité mémoire**
 
-    Le typage statique des tableaux de caractères (char hash[64], char donnees[256]) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
+>Le typage statique des tableaux de caractères (char hash[64], char donnees[256]) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
 
 ## 4. Modèle de la base de données
 
