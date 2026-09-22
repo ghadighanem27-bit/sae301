@@ -16,10 +16,25 @@ graph LR
     end
 ```
 
-* **Client JavaFX :** Application desktop s'exécutant sur le poste de l'utilisateur. Elle communique via des Sockets TCP (Port 8000) avec le serveur.
-* **Serveur C (VM Azure) :** Processus principal qui traite la logique métier, la blockchain en RAM et la gestion des connexions clients.
-* **Base de données PostgreSQL :** Assure la persistance des données sur le port 5432 via la bibliothèque `libpq`.
-* **pgAdmin 4 :** Interface d'administration Web déployée dans un conteneur Docker pour la gestion du SGBD.
+Le système repose sur une architecture centralisée de type client-serveur, où le serveur joue le rôle d'unique intermédiaire de confiance. Cette topologie garantit la sécurité et l'intégrité de la plateforme en interdisant aux clients tout accès direct à la base de données.
+
+L'architecture s'articule autour des composants suivants :
+
+* **Client JavaFX (Poste Utilisateur) :** Application desktop développée en Java servant de point d'entrée pour les utilisateurs (humains ou bots). Son interface graphique permet de formuler des requêtes (création de cartes, recommandations, lancement de battles, revendications) et d'afficher les résultats. Elle communique avec le serveur de manière exclusive via des Sockets TCP sur le port 8000.
+
+* **Serveur Central C (VM Azure) :** Processus principal hébergé sur une Machine Virtuelle sous Linux Debian dans le cloud Azure. Développé en C, ce serveur multitâche traite les requêtes de multiples clients en parallèle, sans que les temps de traitement ou les calculs cryptographiques ne bloquent la boucle principale. Il fait autorité sur la logique métier : il valide les actions, calcule la preuve de travail, et gère en RAM l'intégration des transactions dans une blockchain privée (hashage SHA-256).
+
+* **Base de données PostgreSQL :** Assure la persistance des données et la restauration du contexte au redémarrage. Le serveur C s'y connecte via la bibliothèque libpq sur le port standard 5432. Au lieu de stocker des données en vrac, elle sauvegarde spécifiquement les blocs validés de la blockchain, garantissant la traçabilité de l'historique (cartes actives/inactives, recommandations, légitimations).
+
+* **pgAdmin 4 (Outil d'Administration) ** Interface web de gestion du SGBD, déployée en parallèle dans un conteneur Docker sur la même VM. Cet outil est réservé à l'équipe de développement pour administrer PostgreSQL, vérifier les tables et potentiellement simuler une modification frauduleuse de données lors de la démonstration de la Phase 4.
+
+**Choix de l'hébergement sur Azure**
+
+    Plutôt que de déployer notre serveur sur un poste physique ou sur un serveur partagé (comme Linserv), nous avons privilégié une machine virtuelle sur le cloud Azure. Cette solution nous offre un contrôle total sur l'environnement d'exécution et facilite grandement le travail collaboratif à distance. Elle nous a notamment permis de démarrer et d'arrêter le serveur à la demande pour nos sessions de développement et de test.
+
+**Sélection de PostgreSQL et de son interface**
+
+    Pour la gestion de la base de données, notre choix s'est naturellement porté sur PostgreSQL. Il s'agit non seulement de l'un des systèmes de gestion de bases de données relationnelles les plus robustes et utilisés sur le marché, mais également de l'outil que notre équipe maîtrise le mieux. Afin de gagner en efficacité, nous avons intégré une interface graphique (pgAdmin) permettant une administration visuelle, intuitive et beaucoup plus pratique de nos tables et de nos données.
 
 ## 2. Architecture logicielle du serveur C
 
@@ -37,11 +52,31 @@ graph TD
     Persistance <-->|Port 5432| DB[(PostgreSQL)]
 ```
 
-* **Module Réseau :** Gère la connexion socket avec le client (écoute, réception et émission des paquets).
-* **Module Parsing / Protocole :** Décode le texte ou les données reçues depuis le client en commandes compréhensibles, et met en forme les réponses.
-* **Module Métier :** Cœur de l'application, il valide les opérations (ex. règles métier, autorisations) et orchestre les autres modules.
-* **Module Blockchain (RAM) :** Gère l'ajout, le chaînage et la vérification des blocs en mémoire vive.
-* **Module Persistance (BDD) :** Exécute les requêtes SQL vers PostgreSQL via la bibliothèque `libpq` pour sauvegarder l'historique de façon permanente.
+Le flux de traitement de l'application s'organise selon des modules séquentiels à responsabilité unique :
+
+* **Client JavaFX & Communication :** L'interface graphique permet aux utilisateurs d'interagir avec les cartes des villes (ex. création d'une carte "Paris", recommandation de "Lyon", ou vote lors d'une battle). Elle communique avec le serveur via un Socket TCP.
+
+* **Module Réseau (Écoute & Réception) :** Premier niveau du serveur, il gère la connexion socket, intercepte les connexions entrantes, reçoit les données brutes et expédie les réponses.
+
+* **Module Protocole (Décodage / Encodage) :** Il traduit les flux bruts en commandes exploitables par l'application, et s'occupe du formatage inverse pour les réponses destinées au client.
+
+* **Module Contrôleur (Logique Métier) :** Véritable cœur décisionnel du système, il réceptionne les commandes, valide systématiquement les opérations (règles métier, autorisations) et orchestre la suite du traitement.
+
+* **Double système de gestion des données :** Une fois les actions validées, le Contrôleur répartit la charge vers deux composants pour allier réactivité et pérennité :
+
+* **Module Blockchain (RAM) :** Gère l'ajout, le chaînage et la vérification de la chaîne de blocs privée directement en mémoire vive, assurant une traçabilité immédiate et performante des actions.
+
+* **Module Persistance (BDD) :**  Assure la sauvegarde à long terme et le chargement initial en exécutant des requêtes SQL vers une base de données PostgreSQL via la bibliothèque libpq (sur le port 5432).
+
+Cette séparation stricte entre l'interface réseau, la validation logique des cartes urbaines et le double stockage (RAM / Persistance relationnelle) garantit la fluidité des échanges, le traitement multitâche et la sécurité des données transactionnelles.
+
+**La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
+
+    Bien que la mise en place d'un serveur multitâche soit imposée pour traiter les requêtes en parallèle, l'organisation interne du code source C a été laissée à notre discrétion. Nous avons opté pour une architecture modulaire reposant sur une séparation stricte des responsabilités à travers trois composants : le module Réseau (gestion des sockets), le module Parser (décodage des requêtes) et le module Contrôleur (application des règles métier et de la logique applicative). Ce découpage structurel rend le code nettement plus lisible et testable, en évitant l'écueil des fonctions monolithiques pour respecter la contrainte de qualité limitant chaque fonction à un maximum de 200 lignes.
+
+**L'utilisation de libpq**
+
+    Pour assurer la sauvegarde et la restauration du contexte vers PostgreSQL, nous avons intégré la bibliothèque native libpq. En tant qu'API officielle pour le langage C, elle s'impose comme la solution la plus standard et robuste pour s'interfacer avec ce gestionnaire de base de données. Elle offre des performances optimales et permet d'exécuter des requêtes SQL de façon asynchrone. Cette approche non bloquante est indispensable pour garantir que la boucle principale du serveur puisse continuer à accepter et traiter les actions des autres utilisateurs sans subir de latence lors des accès à la base.
 
 ## 3. Organisation des structures de données en mémoire (RAM)
 
@@ -78,6 +113,18 @@ graph TD
 * **Structure Transaction :** Représente une opération élémentaire contenant l'émetteur, le destinataire, la charge utile (donnees) et la date de création (timestamp).
 * **Structure Bloc :** Regroupe un lot de transactions scellées, son identifiant (index), son empreinte cryptographique (hash), celle du bloc précédent (previous_hash) et un pointeur vers le bloc suivant.
 * **Structure Blockchain :** Gestionnaire en RAM qui conserve les pointeurs vers la tête (premier_bloc) et la queue (dernier_bloc) de la liste chaînée, ainsi que la taille totale de la chaîne.
+
+**Structure de contrôle en O(1)**
+
+    L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur dernier_bloc a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
+
+**Groupement dynamique des transactions**
+
+    L'utilisation d'un tableau dynamique (Transaction*) plutôt que d'une action unique par bloc offre la capacité de regrouper plusieurs requêtes en attente. Ce regroupement optimise les ressources de la machine virtuelle lors du calcul de la preuve de travail SHA-256.
+
+**Sécurité et prévisibilité mémoire**
+
+    Le typage statique des tableaux de caractères (char hash[64], char donnees[256]) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
 
 ## 4. Modèle de la base de données
 
