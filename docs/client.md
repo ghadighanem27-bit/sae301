@@ -30,7 +30,8 @@ Reprend les attributs minimaux imposés par le cahier des charges pour une carte
 | Attribut | Type | Description |
 |---|---|---|
 | id | String | Identifiant unique généré par le serveur à la création. |
-| titre | String | Libellé de l'objet recommandé (titre du film, nom du lieu, etc.). |
+| titre | String | Libellé de l'objet recommandé (nom de la ville). |
+| description | String | Texte détaillant la ville. |
 | proprietaireId | String | Identifiant de l'utilisateur propriétaire courant. |
 | createurId | String | Identifiant de l'utilisateur créateur d'origine. |
 | statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE — reflète l'état côté serveur. |
@@ -60,3 +61,30 @@ Score de réputation calculé par le serveur (ex. : cartes possédées, recomman
 | votesA / votesB | int | Nombre de votes reçus par chaque carte. |
 | tempsRestant | int | Temps restant avant la clôture du vote, en secondes. |
 | etat | EtatBattle (enum) | EN_COURS ou TERMINEE. |
+
+
+# 2.4. Classe Recommandation
+
+Lie un utilisateur à une carte et permet de retrouver, côté client, les cartes recommandées ainsi que les recommandations reçues.
+
+| Attribut    | Type    | Description                                      |
+|-------------|---------|--------------------------------------------------|
+| id          | String  | Identifiant unique de la recommandation.        |
+| utilisateurId | String | Utilisateur ayant émis la recommandation.       |
+| carteId     | String  | Carte recommandée.                               |
+| horodatage  | long    | Date/heure de l'action, reçue du serveur.        |
+| active      | boolean | false si la recommandation a été annulé par l'utilisateur. |
+
+
+# 2.5. Classe ActionCarte
+
+Le cahier des charges décrit trois actions proches par leur cycle de vie : demande de légitimation, revendication d'une carte et authentification d'une carte. Plutôt que de créer trois classes quasi identiques côté client, le Modèle regroupe ces cas dans une seule classe ActionCarte distinguée par un attribut de type énuméré, ce qui limite la duplication et facilite l'affichage dans une même liste du tableau de bord (« cartes authentifiées et revendiquées »).
+
+| Attribut     | Type                | Description                                      |
+|--------------|---------------------|--------------------------------------------------|
+| id           | String              | Identifiant unique de l'action.                  |
+| carteId      | String              | Carte concernée.                                 |
+| utilisateurId | String             | Utilisateur à l'origine de la demande.           |
+| type         | TypeAction (enum)   | LEGITIMATION, REVENDICATION ou AUTHENTIFICATION. |
+| statut       | StatutAction (enum) | EN_ATTENTE, ACCEPTEE ou REFUSEE.                 |
+| horodatage   | long                | Date/heure de l'action, reçue du serveur.        |
