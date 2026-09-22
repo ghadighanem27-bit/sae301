@@ -84,20 +84,13 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
     classDiagram
         class Bloc {
             +int index
-            +int nonce
             +long timestamp
-            +char hash[64]
-            +char previous_hash[64]
-            +int nb_transactions
-            +Transaction* transactions
+            +char author[33]
+            +char data[256]
+            +char prev_hash[65]
+            +long nonce
+            +char hash[65]
             +Bloc* suivant
-        }
-
-        class Transaction {
-            +char emetteur[50]
-            +char destinataire[50]
-            +char donnees[256]
-            +long timestamp
         }
 
         class Blockchain {
@@ -108,23 +101,79 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
         Blockchain "1" --> "1" Bloc : pointe vers
         Bloc "1" --> "0..1" Bloc : pointeur suivant
-        Bloc "1" *-- "0..*" Transaction : contient
 ```
-* **Structure Transaction :** Représente une opération élémentaire contenant l'émetteur, le destinataire, la charge utile (donnees) et la date de création (timestamp).
-* **Structure Bloc :** Regroupe un lot de transactions scellées, son identifiant (index), son empreinte cryptographique (hash), celle du bloc précédent (previous_hash) et un pointeur vers le bloc suivant.
-* **Structure Blockchain :** Gestionnaire en RAM qui conserve les pointeurs vers la tête (premier_bloc) et la queue (dernier_bloc) de la liste chaînée, ainsi que la taille totale de la chaîne.
+
+* **Structure Bloc :** Représente une action validée unique, conformément au cahier des charges (une action = un bloc). Elle regroupe son identifiant (`index`), son horodatage en millisecondes (`timestamp`), l'auteur de l'action (`author`, pseudo de l'utilisateur ou `NULL` pour le bloc genesis), la charge utile décrivant l'action (`data`), l'empreinte du bloc précédent (`prev_hash`), la preuve de travail (`nonce`), son empreinte propre (`hash`) et un pointeur vers le bloc suivant.
+* **Structure Blockchain :** Gestionnaire en RAM qui conserve les pointeurs vers la tête (`premier_bloc`, le bloc genesis) et la queue (`dernier_bloc`) de la liste chaînée, ainsi que la taille totale de la chaîne.
 
 **Structure de contrôle en O(1)**
 
->L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur dernier_bloc a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
+> L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur `dernier_bloc` a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
 
-**Groupement dynamique des transactions**
+**Une action, un bloc**
 
->L'utilisation d'un tableau dynamique (Transaction*) plutôt que d'une action unique par bloc offre la capacité de regrouper plusieurs requêtes en attente. Ce regroupement optimise les ressources de la machine virtuelle lors du calcul de la preuve de travail SHA-256.
+> Conformément au cahier des charges, chaque bloc représente une unique action validée par le serveur (création de carte, recommandation, vote, etc.), et non un lot de transactions. Ce choix simplifie la structure et fait correspondre directement chaque ligne de la table `blockchain` en base à un bloc en mémoire, sans logique d'agrégation supplémentaire.
 
 **Sécurité et prévisibilité mémoire**
 
->Le typage statique des tableaux de caractères (char hash[64], char donnees[256]) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
+> Le typage statique des tableaux de caractères (`char hash[65]`, `char data[256]`) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 (64 caractères hexadécimaux + terminateur nul) et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
 
 ## 4. Modèle de la base de données
 
+## Schéma relationnel
+
+**BLOCKCHAIN** (<u>index</u>, timestamp, #author, data, prev_hash, nonce, hash)
+- `#author` référence `UTILISATEUR.pseudo` (nullable)
+- `UNIQUE(hash)`
+
+**UTILISATEUR** (<u>pseudo</u>, hash_mdp, nb_aleatoire)
+
+**CARTE** (<u>id_carte</u>, #creator, #owner, statut, image, ville, pays, description, nb_recommandations, #bloc_creation)
+- `#creator` référence `UTILISATEUR.pseudo`
+- `#owner` référence `UTILISATEUR.pseudo`
+- `#bloc_creation` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut_carte
+
+**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, #bloc_debut, #bloc_resultat)
+- `#createur_battle` référence `UTILISATEUR.pseudo`
+- `#carte_a` référence `CARTE.id_carte`
+- `#carte_b` référence `CARTE.id_carte`
+- `#gagnant` référence `CARTE.id_carte` (nullable)
+- `#bloc_debut` référence `BLOCKCHAIN.index`
+- `#bloc_resultat` référence `BLOCKCHAIN.index` (nullable)
+- `statut` ∈ statut_battle
+
+**LEGITIMATION** (<u>#pseudo, #id_carte</u>, #bloc)
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
+- `#bloc` référence `BLOCKCHAIN.index`
+
+**REVENDICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
+- `#bloc` référence `BLOCKCHAIN.index`
+
+**AUTHENTIFICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
+- `#bloc` référence `BLOCKCHAIN.index`
+
+**RECOMMANDATION** (<u>#pseudo, #id_carte</u>, active, #bloc_creation, #bloc_repudiation)
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
+- `#bloc_creation` référence `BLOCKCHAIN.index`
+- `#bloc_repudiation` référence `BLOCKCHAIN.index` (nullable)
+
+**VOTE** (<u>#id_battle, #pseudo</u>, #id_carte, #bloc)
+- `#id_battle` référence `BATTLE.id_battle`
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
+- `#bloc` référence `BLOCKCHAIN.index`
+- `UNIQUE(id_battle, pseudo)`
+
+---
+
+### Domaines (énumérations)
+
+- **statut_carte** = {active, inactive, archivee}
+- **statut_battle** = {en_cours, terminee}
