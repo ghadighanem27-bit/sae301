@@ -134,29 +134,33 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 - `#bloc_creation` référence `BLOCKCHAIN.index`
 - `statut` ∈ statut_carte
 
-**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, #bloc_debut, #bloc_resultat)
+**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
 - `#carte_a` référence `CARTE.id_carte`
 - `#carte_b` référence `CARTE.id_carte`
 - `#gagnant` référence `CARTE.id_carte` (nullable)
 - `#bloc_debut` référence `BLOCKCHAIN.index`
 - `#bloc_resultat` référence `BLOCKCHAIN.index` (nullable)
-- `statut` ∈ statut_battle
+- `statut` ∈ statut
+- `CHECK (carte_a <> carte_b)`
 
-**LEGITIMATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**LEGITIMATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
-**REVENDICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**REVENDICATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
-**AUTHENTIFICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**AUTHENTIFICATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
 **RECOMMANDATION** (<u>#pseudo, #id_carte</u>, active, #bloc_creation, #bloc_repudiation)
 - `#pseudo` référence `UTILISATEUR.pseudo`
@@ -176,4 +180,4 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 ### Domaines (énumérations)
 
 - **statut_carte** = {active, inactive, archivee}
-- **statut_battle** = {en_cours, terminee}
+- **statut** = {en_cours, terminee}
