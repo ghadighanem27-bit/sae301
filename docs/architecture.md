@@ -120,7 +120,132 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 ## 4. Modèle de la base de données
 
-## Schéma relationnel
+```mermaid
+    erDiagram
+        BLOCKCHAIN {
+            int index PK
+            timestamp timestamp
+            string author FK "nullable"
+            string data
+            string prev_hash
+            string nonce
+            string hash "UNIQUE"
+        }
+
+        UTILISATEUR {
+            string pseudo PK
+            string hash_mdp
+            int nb_aleatoire
+        }
+
+        CARTE {
+            int id_carte PK
+            string creator FK
+            string owner FK
+            statut_carte statut
+            string image
+            string ville
+            string pays
+            string description
+            int nb_recommandations
+            int bloc_creation FK
+        }
+
+        BATTLE {
+            int id_battle PK
+            string createur_battle FK
+            int carte_a FK
+            int carte_b FK
+            int votes_a
+            int votes_b
+            statut statut
+            int gagnant FK "nullable"
+            timestamp fin_prevue
+            int bloc_debut FK
+            int bloc_resultat FK "nullable"
+        }
+
+        LEGITIMATION {
+            string pseudo PK, FK
+            int id_carte PK, FK
+            statut statut
+            int bloc FK
+        }
+
+        REVENDICATION {
+            string pseudo PK, FK
+            int id_carte PK, FK
+            statut statut
+            int bloc FK
+        }
+
+        AUTHENTIFICATION {
+            string pseudo PK, FK
+            int id_carte PK, FK
+            statut statut
+            int bloc FK
+        }
+
+        RECOMMANDATION {
+            string pseudo PK, FK
+            int id_carte PK, FK
+            boolean active
+            int bloc_creation FK
+            int bloc_repudiation FK "nullable"
+        }
+
+        VOTE {
+            int id_battle PK, FK
+            string pseudo PK, FK
+            int id_carte FK
+            int bloc FK
+        }
+
+        %% Relations BLOCKCHAIN
+        UTILISATEUR |o--o{ BLOCKCHAIN : "rédige (author)"
+        
+        %% Relations CARTE
+        UTILISATEUR ||--o{ CARTE : "crée (creator)"
+        UTILISATEUR ||--o{ CARTE : "possède (owner)"
+        BLOCKCHAIN ||--o{ CARTE : "enregistrée dans (bloc_creation)"
+        
+        %% Relations BATTLE
+        UTILISATEUR ||--o{ BATTLE : "organise (createur_battle)"
+        CARTE ||--o{ BATTLE : "participe en tant que (carte_a)"
+        CARTE ||--o{ BATTLE : "participe en tant que (carte_b)"
+        CARTE |o--o{ BATTLE : "remporte (gagnant)"
+        BLOCKCHAIN ||--o{ BATTLE : "débute au (bloc_debut)"
+        BLOCKCHAIN |o--o{ BATTLE : "se termine au (bloc_resultat)"
+        
+        %% Relations LEGITIMATION
+        UTILISATEUR ||--o{ LEGITIMATION : "effectue"
+        CARTE ||--o{ LEGITIMATION : "concerne"
+        BLOCKCHAIN ||--o{ LEGITIMATION : "validée au (bloc)"
+
+        %% Relations REVENDICATION
+        UTILISATEUR ||--o{ REVENDICATION : "effectue"
+        CARTE ||--o{ REVENDICATION : "concerne"
+        BLOCKCHAIN ||--o{ REVENDICATION : "validée au (bloc)"
+
+        %% Relations AUTHENTIFICATION
+        UTILISATEUR ||--o{ AUTHENTIFICATION : "effectue"
+        CARTE ||--o{ AUTHENTIFICATION : "concerne"
+        BLOCKCHAIN ||--o{ AUTHENTIFICATION : "validée au (bloc)"
+
+        %% Relations RECOMMANDATION
+        UTILISATEUR ||--o{ RECOMMANDATION : "recommande"
+        CARTE ||--o{ RECOMMANDATION : "est recommandée"
+        BLOCKCHAIN ||--o{ RECOMMANDATION : "débute au (bloc_creation)"
+        BLOCKCHAIN |o--o{ RECOMMANDATION : "annulée au (bloc_repudiation)"
+
+        %% Relations VOTE
+        BATTLE ||--o{ VOTE : "reçoit"
+        UTILISATEUR ||--o{ VOTE : "soumet"
+        CARTE ||--o{ VOTE : "en faveur de (id_carte)"
+        BLOCKCHAIN ||--o{ VOTE : "enregistré au (bloc)"
+```
+
+### Schéma relationnel
 
 **BLOCKCHAIN** (<u>index</u>, timestamp, #author, data, prev_hash, nonce, hash)
 - `#author` référence `UTILISATEUR.pseudo` (nullable)
@@ -134,29 +259,33 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 - `#bloc_creation` référence `BLOCKCHAIN.index`
 - `statut` ∈ statut_carte
 
-**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, #bloc_debut, #bloc_resultat)
+**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
 - `#carte_a` référence `CARTE.id_carte`
 - `#carte_b` référence `CARTE.id_carte`
 - `#gagnant` référence `CARTE.id_carte` (nullable)
 - `#bloc_debut` référence `BLOCKCHAIN.index`
 - `#bloc_resultat` référence `BLOCKCHAIN.index` (nullable)
-- `statut` ∈ statut_battle
+- `statut` ∈ statut
+- `CHECK (carte_a <> carte_b)`
 
-**LEGITIMATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**LEGITIMATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
-**REVENDICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**REVENDICATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
-**AUTHENTIFICATION** (<u>#pseudo, #id_carte</u>, #bloc)
+**AUTHENTIFICATION** (<u>#pseudo, #id_carte</u>, statut, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
+- `statut` ∈ statut
 
 **RECOMMANDATION** (<u>#pseudo, #id_carte</u>, active, #bloc_creation, #bloc_repudiation)
 - `#pseudo` référence `UTILISATEUR.pseudo`
@@ -176,4 +305,4 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 ### Domaines (énumérations)
 
 - **statut_carte** = {active, inactive, archivee}
-- **statut_battle** = {en_cours, terminee}
+- **statut** = {en_cours, terminee}
