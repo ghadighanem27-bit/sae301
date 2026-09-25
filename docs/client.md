@@ -175,8 +175,167 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 | hashCode()                                                          | int          | Cohérent avec equals, basé sur id.                                                      |
 | toString()                                                          | String       | Représentation lisible, incluant le type pour distinguer les trois cas.               |
 
-# 2.6. Diagramme de classes
+# 2.6. Diagramme de classe modèle de données (Modèle du client)
 
- --> A ajouté Diagramme de Classes - Modèle du client
+![Diagramme de classe modèle de données (Modèle du client)](image_Client/DiagrammeJava.png)
 
 
+ # 3.0. Couche réseau: classe NetworkClient
+
+Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C — envoi des demandes d'action et réception asynchrone des réponses — sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
+
+| Attribut       | Type                        | Description                                                                    |
+|----------------|-----------------------------|-----------------------------------------------------------------------------------|
+| socket         | Socket                      | Connexion TCP ouverte vers le serveur C.                                        |
+| adresseIp      | String                      | Adresse IP du serveur, renseignée à la connexion.                              |
+| port           | int                         | Port du serveur, renseigné à la connexion.                                      |
+| connecte       | boolean                     | Indique si la socket est actuellement ouverte.                                  |
+| threadEcoute   | Thread                      | Thread dédié à la lecture des messages entrants, pour ne pas bloquer l'UI.      |
+| ecouteurs      | List<NetworkListener>       | Liste des Contrôleurs enregistrés pour recevoir les messages du serveur (pattern observateur). |
+
+| Méthode                                                          | Retour  | Description                                                                                                    |
+|-----------------------------------------------------------------|---------|-------------------------------------------------------------------------------------------------------------------|
+| connecter(String adresseIp, int port)                           | boolean | Ouvre la socket vers le serveur, démarre le thread d'écoute des messages entrants. Ne bloque pas l'UI (exécuté en Task). |
+| deconnecter()                                                    | void    | Ferme proprement la socket et arrête le thread d'écoute, libère les ressources côté client.                     |
+| estConnecte()                                                    | boolean | Indique si la socket est actuellement ouverte avec le serveur.                                                   |
+| envoyerCreationCarte(String titre, String description)          | void    | Envoie une demande de création de carte au serveur, de façon asynchrone.                                        |
+| envoyerRecommandation(int carteId)                               | void    | Envoie une demande de recommandation pour une carte donnée.                                                     |
+| envoyerRepudiation(int recommandationId)                         | void    | Envoie une demande de répudiation d'une recommandation.                                                          |
+| envoyerLancementBattle(int carteAId, int carteBId)               | void    | Envoie une demande de lancement de battle entre deux cartes.                                                    |
+| envoyerVoteBattle(int battleId, int carteId)                     | void    | Envoie un vote pour une carte engagée dans une battle.                                                          |
+| envoyerDemandeLegitimation(int carteId)                          | void    | Envoie une demande de légitimation sur une carte.                                                                |
+| envoyerRevendication(int carteId)                                | void    | Envoie une demande de revendication d'une carte.                                                                 |
+| envoyerAuthentification(int carteId)                             | void    | Envoie une demande d'authentification d'une carte.                                                              |
+| envoyerDemandeRestaurationContexte()                             | void    | Demande au serveur le contexte de l'utilisateur (cartes, recommandations, battles) juste après connexion.       |
+| ajouterEcouteur(NetworkListener ecouteur)                        | void    | Enregistre un Contrôleur comme destinataire des messages reçus du serveur (pattern observateur).                |
+| retirerEcouteur(NetworkListener ecouteur)                        | void    | Désenregistre un Contrôleur (ex. à la fermeture d'une vue) pour éviter les fuites mémoire.                     |
+| traiterMessageEntrant(String message)                            | void    | Analyse un message brut reçu du serveur, le convertit en objet du Modèle, puis notifie les écouteurs concernés via Platform.runLater. |
+| envoyerMessageBrut(String message)                               | void    | Méthode interne d'envoi effectif sur la socket ; utilisée par les méthodes envoyerXxx ci-dessus.                |
+
+
+# 4. Contrôleurs et interfaces graphiques (couche Contrôleur/Vue)
+
+Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. En l'absence de FXML, chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
+
+
+# 4.1. Classe ConnexionController
+
+Gère l'écran d'accueil de l'application : saisie de l'adresse IP, du port du serveur et du pseudo de l'utilisateur, puis déclenchement de la connexion via NetworkClient. C'est le point d'entrée du client, avant l'affichage du tableau de bord.
+
+| Attribut          | Type          | Description                                                              |
+|-------------------|---------------|------------------------------------------------------------------------------|
+| racine            | VBox          | Conteneur racine de la vue, construit et peuplé en Java.                |
+| champAdresseIp    | TextField     | Champ de saisie de l'adresse IP du serveur, instancié dans le constructeur. |
+| champPort         | TextField     | Champ de saisie du port du serveur.                                     |
+| champPseudo       | TextField     | Champ de saisie du pseudo de l'utilisateur.                             |
+| labelErreur       | Label         | Zone d'affichage d'un message d'erreur ou de refus de connexion.        |
+| boutonConnecter   | Button        | Bouton déclenchant la tentative de connexion.                           |
+| networkClient     | NetworkClient | Référence vers la couche réseau, utilisée pour lancer la connexion.     |
+
+| Méthode                                  | Retour | Description                                                                                          |
+|--------------------------------------------|--------|----------------------------------------------------------------------------------------------------------|
+| ConnexionController(NetworkClient networkClient) | —  | Construit l'interface en Java (instanciation des composants, positionnement dans racine) et enregistre la référence réseau. |
+| construireInterface()                      | void   | Crée et assemble les composants graphiques (champs, bouton, label) et attache les gestionnaires d'événements. |
+| getRacine()                                | VBox   | Retourne le conteneur racine, pour intégration dans la fenêtre principale (Scene). |
+| onConnecterClicked()                       | void   | Gestionnaire attaché via boutonConnecter.setOnAction(...) ; lit les champs saisis. |
+| validerChampsConnexion()                   | boolean | Vérifie que les champs saisis sont non vides et syntaxiquement corrects avant envoi (contrôle de forme uniquement). |
+| lancerConnexionAsync(String ip, int port, String pseudo) | void | Appelle NetworkClient.connecter(...) dans une Task JavaFX pour ne pas bloquer l'UI pendant l'établissement de la socket. |
+| onConnexionReussie()                       | void   | Callback appelé sur succès : bascule vers la vue Dashboard et déclenche la restauration du contexte. |
+| onConnexionEchouee(String raison)          | void   | Callback appelé en cas d'échec ou de refus ; met à jour labelErreur avec le message reçu. |
+
+
+# 4.2. Classe DashboardController
+
+Vue principale de l'application, affichée juste après la connexion. Elle centralise l'affichage des informations imposées par le cahier des charges : cartes créées et possédées, recommandations données et reçues, utilisateurs connectés, battles en cours ou terminées, et cartes authentifiées ou revendiquées. C'est depuis cette vue que l'utilisateur déclenche la plupart des actions (recommander, répudier, légitimer, revendiquer, authentifier) et navigue vers les autres écrans (création de carte, battle).
+
+| Attribut               | Type                          | Description                                                                 |
+|------------------------|--------------------------------|---------------------------------------------------------------------------------|
+| racine                 | BorderPane                    | Conteneur racine de la vue, construit et peuplé en Java.                    |
+| listeCartes            | ObservableList<Carte>         | Cartes créées et possédées par l'utilisateur, liées à une ListView.         |
+| listeRecommandations   | ObservableList<Recommandation> | Recommandations données et reçues par l'utilisateur.                       |
+| listeUtilisateurs      | ObservableList<Utilisateur>   | Utilisateurs actuellement connectés à la plateforme.                       |
+| listeBattles           | ObservableList<Battle>        | Battles en cours ou terminées impliquant l'utilisateur.                    |
+| listeActionsCarte      | ObservableList<ActionCarte>   | Cartes authentifiées et revendiquées, à afficher dans le tableau de bord.  |
+| vueCartes              | ListView<Carte>               | Composant graphique listant les cartes, instancié en Java et lié à listeCartes. |
+| vueUtilisateurs        | ListView<Utilisateur>         | Composant graphique listant les utilisateurs connectés.                    |
+| vueBattles             | ListView<Battle>              | Composant graphique listant les battles.                                    |
+| boutonNouvelleCarte    | Button                        | Bouton d'ouverture de l'écran de création de carte.                        |
+| utilisateurCourant     | Utilisateur                   | Utilisateur actuellement connecté sur ce client.                           |
+| networkClient          | NetworkClient                 | Référence vers la couche réseau, utilisée pour envoyer les demandes d'action. |
+
+| Méthode                                       | Retour | Description                                                                                                  |
+|--------------------------------------------------|--------|------------------------------------------------------------------------------------------------------------------|
+| DashboardController(NetworkClient networkClient, Utilisateur utilisateurCourant) | — | Construit l'interface en Java, initialise les listes observables et s'enregistre comme écouteur auprès de NetworkClient. |
+| construireInterface()                            | void   | Crée et assemble les composants graphiques (ListView, boutons) et lie les listes observables aux vues. |
+| getRacine()                                      | BorderPane | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
+| afficherContexteRestaure(List<Carte> cartes, List<Recommandation> recommandations, List<Battle> battles, List<ActionCarte> actions) | void | Peuple les listes de l'interface à réception du contexte restauré à la connexion. |
+| onNouvelleCarteClicked()                         | void   | Gestionnaire attaché via boutonNouvelleCarte.setOnAction(...) ; ouvre la vue liée à CreationCarteController. |
+| onRecommanderClicked(Carte carte)                | void   | Déclenché sur sélection d'une carte ; appelle NetworkClient.envoyerRecommandation(...). |
+| onRepudierClicked(Recommandation recommandation) | void   | Déclenché sur sélection d'une recommandation ; appelle NetworkClient.envoyerRepudiation(...). |
+| onLegitimerClicked(Carte carte)                  | void   | Déclenché pour demander une légitimation ; appelle NetworkClient.envoyerDemandeLegitimation(...). |
+| onRevendiquerClicked(Carte carte)                | void   | Déclenché pour revendiquer une carte ; appelle NetworkClient.envoyerRevendication(...). |
+| onAuthentifierClicked(Carte carte)                | void   | Déclenché pour authentifier une carte ; appelle NetworkClient.envoyerAuthentification(...). |
+| onOuvrirBattleClicked(Battle battle)              | void   | Ouvre la vue liée à BattleController pour la battle sélectionnée. |
+| onCarteRecue(Carte carte)                         | void   | Callback réseau : met à jour ou ajoute une carte dans listeCartes. |
+| onUtilisateurMisAJour(Utilisateur utilisateur)    | void   | Callback réseau : met à jour listeUtilisateurs. |
+| onErreurRecue(String message)                     | void   | Callback réseau : affiche un refus ou une erreur envoyée par le serveur. |
+
+
+# 4.3. Classe BattleController
+
+Vue dédiée au suivi et au vote d'une battle sélectionnée depuis le tableau de bord. Elle affiche les deux cartes confrontées, le score en temps réel et le temps restant, et transmet le vote de l'utilisateur au serveur, seul décisionnaire du résultat final.
+
+| Attribut          | Type     | Description                                                                 |
+|-------------------|----------|-------------------------------------------------------------------------------|
+| racine            | VBox     | Conteneur racine de la vue, construit et peuplé en Java.                    |
+| battleCourante    | Battle   | Battle actuellement affichée et suivie par ce contrôleur.                   |
+| labelCarteA       | Label    | Affiche le titre de la carte A.                                             |
+| labelCarteB       | Label    | Affiche le titre de la carte B.                                             |
+| labelVotesA       | Label    | Affiche le nombre de votes de la carte A.                                   |
+| labelVotesB       | Label    | Affiche le nombre de votes de la carte B.                                   |
+| labelTempsRestant | Label    | Affiche le temps restant avant clôture du vote.                             |
+| boutonVoterA      | Button   | Bouton de vote pour la carte A.                                              |
+| boutonVoterB      | Button   | Bouton de vote pour la carte B.                                              |
+| networkClient     | NetworkClient | Référence vers la couche réseau, utilisée pour envoyer le vote.        |
+
+| Méthode                             | Retour | Description                                                                                            |
+|----------------------------------------|--------|----------------------------------------------------------------------------------------------------------|
+| BattleController(NetworkClient networkClient, Battle battle) | — | Construit l'interface en Java à partir de la battle sélectionnée et s'enregistre comme écouteur réseau. |
+| construireInterface()                  | void   | Crée et assemble les composants graphiques (labels, boutons) et attache les gestionnaires d'événements. |
+| getRacine()                            | VBox   | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
+| afficherBattle(Battle battle)          | void   | Charge les données d'une battle et met à jour l'affichage (cartes, scores, temps restant). |
+| onVoterCarteAClicked()                 | void   | Gestionnaire attaché via boutonVoterA.setOnAction(...) ; appelle NetworkClient.envoyerVoteBattle(...). |
+| onVoterCarteBClicked()                 | void   | Gestionnaire attaché via boutonVoterB.setOnAction(...) ; appelle NetworkClient.envoyerVoteBattle(...). |
+| onBattleMiseAJour(Battle battle)       | void   | Callback réseau : met à jour les scores et le temps restant affichés. |
+| onBattleTerminee(Battle battle)        | void   | Callback réseau : désactive les boutons de vote et affiche la carte gagnante. |
+| onErreurRecue(String message)          | void   | Callback réseau : affiche un refus (ex. vote hors délai). |
+
+
+# 4.4. Classe CreationCarteController
+
+Vue permettant à l'utilisateur de saisir le titre et la description d'une nouvelle carte, avant d'envoyer la demande au serveur. Elle reste ouverte en cas de refus pour permettre à l'utilisateur de corriger sa saisie, et se ferme automatiquement dès confirmation de la création par le serveur.
+
+| Attribut          | Type       | Description                                                              |
+|-------------------|------------|------------------------------------------------------------------------------|
+| racine            | VBox       | Conteneur racine de la vue, construit et peuplé en Java.                 |
+| champTitre        | TextField  | Champ de saisie du titre de la carte.                                    |
+| champDescription  | TextArea   | Champ de saisie de la description de la carte.                           |
+| labelErreur       | Label      | Zone d'affichage d'un refus renvoyé par le serveur.                      |
+| boutonValider     | Button     | Bouton déclenchant l'envoi de la demande de création.                    |
+| networkClient     | NetworkClient | Référence vers la couche réseau, utilisée pour envoyer la demande.   |
+
+| Méthode                             | Retour  | Description                                                                                      |
+|----------------------------------------|---------|----------------------------------------------------------------------------------------------------|
+| CreationCarteController(NetworkClient networkClient) | — | Construit l'interface en Java et enregistre la référence réseau. |
+| construireInterface()                  | void    | Crée et assemble les composants graphiques (champs, bouton) et attache les gestionnaires d'événements. |
+| getRacine()                            | VBox    | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
+| onValiderCreationClicked()             | void    | Gestionnaire attaché via boutonValider.setOnAction(...) ; lit les champs saisis. |
+| validerChampsSaisie()                  | boolean | Vérifie que le titre et la description sont renseignés avant envoi (contrôle de forme uniquement). |
+| envoyerDemandeCreationAsync(String titre, String description) | void | Appelle NetworkClient.envoyerCreationCarte(...) et revient au Dashboard sans bloquer l'UI. |
+| onCarteRecue(Carte carte)              | void    | Callback réseau : si la carte reçue correspond à la demande envoyée, confirme la création et ferme la vue. |
+| onErreurRecue(String message)          | void    | Callback réseau : met à jour labelErreur sans fermer la vue, pour permettre une correction. |
+
+
+# 5. Diagramme de classe architecture applicative (Contrôleurs et réseau)
+
+![Diagramme de classe - Architecture applicative (Contrôleurs et réseau)](image_client/DiagrammeJavaFX.png)
