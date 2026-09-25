@@ -175,12 +175,27 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 | hashCode()                                                          | int          | Cohérent avec equals, basé sur id.                                                      |
 | toString()                                                          | String       | Représentation lisible, incluant le type pour distinguer les trois cas.               |
 
-# 2.6. Diagramme de classe modèle de données (Modèle du client)
+
+# 2.6. Énumérations du modèle
+
+Le Modèle s'appuie sur quatre énumérations pour représenter de façon sûre et lisible les différents états et types que le serveur peut communiquer au client. Utiliser des `enum` plutôt que des chaînes de caractères libres évite les erreurs de saisie, permet au compilateur Java de vérifier l'exhaustivité des cas traités (`switch`), et rend le code plus explicite à la lecture que des constantes numériques.
+
+| Énumération   | Valeurs                                         | Utilisée par        | Description                                                        |
+|---------------|--------------------------------------------------|----------------------|-------------------------------------------------------------------|
+| StatutCarte   | ACTIVE, INACTIVE, ARCHIVEE                       | Carte                | Reflète l'état courant d'une carte tel que déterminé par le serveur. |
+| EtatBattle    | EN_COURS, TERMINEE                               | Battle                | Indique si une battle accepte encore des votes ou si le résultat est acté. |
+| TypeAction    | LEGITIMATION, REVENDICATION, AUTHENTIFICATION    | ActionCarte           | Distingue les trois demandes proches gérées par une même classe.  |
+| StatutAction  | EN_ATTENTE, ACCEPTEE, REFUSEE                    | ActionCarte           | Suit le cycle de vie d'une demande de légitimation, revendication ou authentification. |
+
+
+# 2.7. Diagramme de classe modèle de données (Modèle du client)
 
 ![Diagramme de classe modèle de données (Modèle du client)](image_Client/DiagrammeJava.png)
 
 
- # 3.0. Couche réseau: classe NetworkClient
+ # 3.0. Couche réseau
+
+ # 3.1. Classe NetworkClient
 
 Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C - envoi des demandes d'action et réception asynchrone des réponses - sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
 
@@ -213,12 +228,47 @@ Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît 
 | envoyerMessageBrut(String message)                               | void    | Méthode interne d'envoi effectif sur la socket ; utilisée par les méthodes envoyerXxx ci-dessus.                |
 
 
+# 3.1. Interface NetworkListener
+
+Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
+
+Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
+
+| Méthode                                              | Retour | Description                                                                                  |
+|--------------------------------------------------------|--------|--------------------------------------------------------------------------------------------------|
+| onCarteRecue(carte : Carte)                            | void   | Appelée lorsqu'une carte est créée ou mise à jour côté serveur (création, changement de statut ou de propriétaire). |
+| onUtilisateurMisAJour(utilisateur : Utilisateur)       | void   | Appelée lorsqu'un utilisateur se connecte, se déconnecte, ou voit son score de réputation évoluer. |
+| onBattleMiseAJour(battle : Battle)                     | void   | Appelée à chaque évolution d'une battle en cours (nouveau vote, décompte du temps restant).     |
+| onBattleTerminee(battle : Battle)                      | void   | Appelée lorsqu'une battle passe à l'état TERMINEE, avec la carte gagnante renseignée.            |
+| onErreurRecue(erreur : ErreurReseau)                   | void   | Appelée sur tout refus ou erreur renvoyé par le serveur (voir section 8, ErreurReseau).          |
+
+
 # 4. Contrôleurs et interfaces graphiques (couche Contrôleur/Vue)
 
 Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. En l'absence de FXML, chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
 
 
-# 4.1. Classe ConnexionController
+# 4.1. Classe ClientApplication
+
+Point d'entrée du client JavaFX. Cette classe démarre l'application, ouvre la fenêtre principale (Stage) et gère la navigation entre les écrans en changeant la Scene affichée. Elle instancie l'unique NetworkClient du client et le transmet aux Contrôleurs successifs, ce qui garantit qu'une seule connexion socket est ouverte par client, conformément au cahier des charges (un processus client = une connexion vers le serveur).
+
+| Attribut       | Type          | Description                                                                 |
+|----------------|---------------|---------------------------------------------------------------------------------|
+| stage          | Stage         | Fenêtre principale de l'application, réutilisée pour tous les écrans.       |
+| networkClient  | NetworkClient | Instance unique de la couche réseau, partagée par tous les Contrôleurs.     |
+
+| Méthode                                      | Retour | Description                                                                                                  |
+|-------------------------------------------------|--------|--------------------------------------------------------------------------------------------------------------|
+| start(Stage stage)                              | void   | Point d'entrée JavaFX standard : instancie NetworkClient, crée ConnexionController et affiche la première Scene. |
+| afficherEcran(Parent racine, String titre)      | void   | Remplace le contenu de la Scene courante par la racine d'un Contrôleur donné (navigation entre écrans).       |
+| afficherConnexion()                             | void   | Instancie ConnexionController et l'affiche via afficherEcran(...).                                            |
+| afficherDashboard(Utilisateur utilisateurCourant) | void | Instancie DashboardController avec le contexte restauré et l'affiche.                                        |
+| afficherCreationCarte()                         | void   | Instancie CreationCarteController et l'affiche par-dessus ou à la place du Dashboard.                        |
+| afficherBattle(Battle battle)                   | void   | Instancie BattleController pour la battle sélectionnée et l'affiche.                                          |
+| main(String[] args)                             | void   | Point d'entrée Java standard, appelle Application.launch(...).                                               |
+
+
+# 4.2. Classe ConnexionController
 
 Gère l'écran d'accueil de l'application : saisie de l'adresse IP, du port du serveur et du pseudo de l'utilisateur, puis déclenchement de la connexion via NetworkClient. C'est le point d'entrée du client, avant l'affichage du tableau de bord.
 
@@ -244,7 +294,7 @@ Gère l'écran d'accueil de l'application : saisie de l'adresse IP, du port du s
 | onConnexionEchouee(String raison)          | void   | Callback appelé en cas d'échec ou de refus ; met à jour labelErreur avec le message reçu. |
 
 
-# 4.2. Classe DashboardController
+# 4.3. Classe DashboardController
 
 Vue principale de l'application, affichée juste après la connexion. Elle centralise l'affichage des informations imposées par le cahier des charges : cartes créées et possédées, recommandations données et reçues, utilisateurs connectés, battles en cours ou terminées, et cartes authentifiées ou revendiquées. C'est depuis cette vue que l'utilisateur déclenche la plupart des actions (recommander, répudier, légitimer, revendiquer, authentifier) et navigue vers les autres écrans (création de carte, battle).
 
@@ -281,7 +331,7 @@ Vue principale de l'application, affichée juste après la connexion. Elle centr
 | onErreurRecue(String message)                     | void   | Callback réseau : affiche un refus ou une erreur envoyée par le serveur. |
 
 
-# 4.3. Classe BattleController
+# 4.4. Classe BattleController
 
 Vue dédiée au suivi et au vote d'une battle sélectionnée depuis le tableau de bord. Elle affiche les deux cartes confrontées, le score en temps réel et le temps restant, et transmet le vote de l'utilisateur au serveur, seul décisionnaire du résultat final.
 
@@ -311,7 +361,7 @@ Vue dédiée au suivi et au vote d'une battle sélectionnée depuis le tableau d
 | onErreurRecue(String message)          | void   | Callback réseau : affiche un refus (ex. vote hors délai). |
 
 
-# 4.4. Classe CreationCarteController
+# 4.5. Classe CreationCarteController
 
 Vue permettant à l'utilisateur de saisir le titre et la description d'une nouvelle carte, avant d'envoyer la demande au serveur. Elle reste ouverte en cas de refus pour permettre à l'utilisateur de corriger sa saisie, et se ferme automatiquement dès confirmation de la création par le serveur.
 
