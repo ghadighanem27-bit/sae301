@@ -35,7 +35,7 @@ Reprend les attributs minimaux imposés par le cahier des charges pour une carte
 | proprietaireId | int | Identifiant de l'utilisateur propriétaire courant. |
 | createurId | String | Identifiant de l'utilisateur créateur d'origine. |
 | statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE - reflète l'état côté serveur. |
-| valeur | double | Valeur de la carte telle que calculée et transmise par le serveur. |
+| nb_recommandation  | double | Nombre de recommandation de la carte telle que calculée et transmise par le serveur. |
 
 | Méthode                                                                                                    | Retour       | Description                                                                                      |
 |-------------------------------------------------------------------------------------------------------------|--------------|----------------------------------------------------------------------------------------------------|
