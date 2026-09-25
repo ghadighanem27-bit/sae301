@@ -338,4 +338,4 @@ Vue permettant à l'utilisateur de saisir le titre et la description d'une nouve
 
 # 5. Diagramme de classe architecture applicative (Contrôleurs et réseau)
 
-![Diagramme de classe - Architecture applicative (Contrôleurs et réseau)](image_client/DiagrammeJavaFX.png)
+![Diagramme de classe - Architecture applicative (Contrôleurs et réseau)](image_Client/DiagrammeJavaFX.png)
