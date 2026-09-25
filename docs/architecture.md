@@ -306,3 +306,45 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 - **statut_carte** = {active, inactive, archivee}
 - **statut** = {en_cours, terminee}
+
+## 5. Structure de la blockchain : format des blocs et du champ `data`
+
+### 5.1 Enveloppe d'un bloc
+
+```
+BLOCK = {
+  index       // position dans la chaîne (0 = genesis)
+  timestamp   // horodatage à la création du bloc
+  author      // FK UTILISATEUR.pseudo, NULL si action déclenchée par le serveur
+  data        // voir 5.2 ci-dessous
+  prev_hash   // hash du bloc précédent, "0"*64 pour le genesis
+  nonce
+  hash        // SHA-256 sur (index, timestamp, author, data, prev_hash, nonce)
+}
+```
+
+Cette structure logique correspond directement à la structure C `Bloc` décrite en section 3 (`char data[256]` contenant la sérialisation JSON du champ `data` ci-dessous).
+
+### 5.2 Format du champ `data`
+
+Chaque bloc encode une action unique sous une forme homogène, quelle que soit sa nature :
+
+```json
+{
+  "fonction": "NOM_FONCTION",
+  "contenu": { ... spécifique à la fonction ... }
+}
+```
+
+| # | fonction | author | contenu | effet sur la BDD au replay |
+|---|---|---|---|---|
+| 0 | `GENESIS` | `NULL` | `{}` | rien |
+| 1 | `CREATE_CARTE` | créateur | `{id_carte, ville, pays, description, image}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='active', nb_recommandations=0, bloc_creation=index, ...)` |
+| 2 | `RECOMMANDER` | recommandeur | `{id_carte}` | `INSERT RECOMMANDATION(pseudo=author, id_carte, active=true, bloc_creation=index)`, puis `CARTE.nb_recommandations += 1` |
+| 3 | `REPUDIER` | recommandeur | `{id_carte}` | `UPDATE RECOMMANDATION SET active=false, bloc_repudiation=index WHERE pseudo=author AND id_carte=... AND active=true`, puis `nb_recommandations -= 1` |
+| 4 | `LANCER_BATTLE` | initiateur | `{id_battle, carte_a, carte_b, fin_prevue}` | `INSERT BATTLE(id_battle, createur_battle=author, carte_a, carte_b, votes_a=0, votes_b=0, statut='en_cours', bloc_debut=index)` |
+| 5 | `VOTER_BATTLE` | votant | `{id_battle, id_carte}` | `INSERT VOTE(id_battle, pseudo=author, id_carte, bloc=index)`, puis incrémente `votes_a` ou `votes_b` |
+| 6 | `RESULTAT_BATTLE` | `NULL` (timer serveur) | `{id_battle, votes_a, votes_b, gagnant}` (gagnant = id_carte ou `null` si égalité) | `UPDATE BATTLE SET statut='terminee', gagnant=..., bloc_resultat=index` ; si gagnant non null, la carte perdante passe au statut `archivee` |
+| 7 | `LEGITIMATION` | demandeur | `{id_carte}` | `INSERT LEGITIMATION(pseudo=author, id_carte, statut='terminee', bloc=index)` (acceptation automatique, un seul bloc suffit) |
+| 8 | `REVENDICATION` | revendiquant (doit être légitimé) | `{id_carte}` | `INSERT REVENDICATION(pseudo=author, id_carte, statut='terminee', bloc=index)`, puis `UPDATE CARTE SET owner=author` |
+| 9 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(pseudo=author, id_carte, statut='terminee', bloc=index)` |
