@@ -4,7 +4,7 @@
 
 La communication entre la plateforme cliente (qu'il s'agisse d'un utilisateur humain via l'interface JavaFX ou d'un client automatique de type bot) et le serveur central s'effectue de manière exclusive par le biais de Sockets TCP sur le port 8000.
 
-Pour initier la connexion, le client doit explicitement fournir l'adresse IP et le port du serveur. Afin de garantir la stabilité de la plateforme, le serveur accepte les connexions entrantes dans la limite d'un nombre maximum d'utilisateurs connectés, limite que nous avons définie à l'avance.
+Pour initier la connexion, le client doit explicitement fournir l'adresse IP et le port du serveur. Afin de garantir la stabilité de la plateforme, le serveur accepte les connexions entrantes dans la limite d'un nombre maximum d'utilisateurs connectés que nous avons établie à 100.
 
 Grâce à l'architecture multitâche du serveur, les demandes des différents clients sont exécutées en parallèle : la réception d'un paquet réseau ou l'exécution d'un calcul cryptographique lourd pour un client spécifique ne bloque jamais le traitement des requêtes des autres utilisateurs.
 
@@ -48,17 +48,17 @@ sequenceDiagram
 
 Conformément aux exigences du cahier des charges, le protocole supporte l'intégralité des actions métier de la plateforme. Les informations récupérées suite aux requêtes permettent de renseigner automatiquement les données des classes du modèle Java.
 
-| Action Métier | Requête envoyée au Serveur (Client) | Réponse attendue du Serveur (Validation) | 
-| :--- | :--- | :--- | 
-| **Connexion / Auth.** | `LOGIN|pseudo` | `OK_LOGIN|idUtilisateur|valeur` | 
-| **Création d'une carte** | `CREATE_CARD|titre|description` | `OK_CARD|idCarte|titre|proprietaireId|valeur` | 
-| **Recommander** | `RECOMMEND|idCarte` | `OK_RECOMMEND|idCarte|nouvelleValeur` | 
-| **Répudier** | `REPUDIATE|idCarte` | `OK_REPUDIATE|idCarte|nouvelleValeur` | 
-| **Lancer une battle** | `START_BATTLE|carteAId|carteBId` | `OK_BATTLE|idBattle|carteAId|carteBId|temps` | 
-| **Voter (battle)** | `VOTE_BATTLE|idBattle|idCarte` | `OK_VOTE|idBattle|votesA|votesB` | 
-| **Légitimation** | `LEGITIMATE|idCarte` | `OK_LEGITIMATE|idCarte|statut` | 
-| **Revendiquer** | `CLAIM|idCarte` | `OK_CLAIM|idCarte|nouveauProprietaireId` | 
-| **Authentifier** | `AUTHENTICATE|idCarte` | `OK_AUTHENTICATE|idCarte|sceauAuthenticite` | 
+| Action Métier | Requête envoyée au Serveur (Client) | Réponse attendue du Serveur (Validation) |
+| :--- | :--- | :--- |
+| **Connexion / Authentification** | LOGIN\|pseudo | OK_LOGIN\|idUtilisateur\|valeur |
+| **Création d'une carte** | CREATE_CARD\|titre\|description | OK_CARD\|idCarte\|titre\|proprietaireId\|valeur |
+| **Soutenir / Recommander** | RECOMMEND\|idCarte | OK_RECOMMEND\|idCarte\|nouvelleValeur |
+| **Répudier une recommandation** | REPUDIATE\|idCarte | OK_REPUDIATE\|idCarte\|nouvelleValeur |
+| **Lancement d'une battle** | START_BATTLE\|carteAId\|carteBId | OK_BATTLE\|idBattle\|carteAId\|carteBId\|temps |
+| **Voter lors d'une battle** | VOTE_BATTLE\|idBattle\|idCarte | OK_VOTE\|idBattle\|votesA\|votesB |
+| **Demander une légitimation** | LEGITIMATE\|idCarte | OK_LEGITIMATE\|idCarte\|statut |
+| **Revendiquer une carte** | CLAIM\|idCarte | OK_CLAIM\|idCarte\|nouveauProprietaireId |
+| **Authentifier une carte** | AUTHENTICATE\|idCarte | OK_AUTHENTICATE\|idCarte\|sceauAuthenticite |
 
 ### 5.4. Gestion des Erreurs, Refus et Déconnexions
 
