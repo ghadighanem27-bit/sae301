@@ -62,8 +62,21 @@ Conformément aux exigences du cahier des charges, le protocole supporte l'inté
 
 ### 5.4. Gestion des Erreurs, Refus et Déconnexions
 
-Le client ne fait pas autorité sur l'état de la plateforme ; il se contente de demander des actions. C'est le serveur qui valide ou refuse systématiquement les opérations. Nous avons classifié la gestion des erreurs en trois catégories principales :
+Le client ne fait pas autorité sur l'état de la plateforme ; il se contente de demander des actions. C'est le serveur qui valide ou refuse systématiquement les opérations, selon trois catégories d'erreurs. La liste complète des cas traités et de leurs codes est détaillée dans `regles-metier.md` (§12) ; cette section décrit uniquement le mécanisme de traitement.
 
-1. **Erreurs de Protocole (Syntaxe) :** Si le client envoie un paquet mal formaté (ex: absence du séparateur `|`, commande inconnue), le Parser du serveur rejette immédiatement la requête sans solliciter le module métier. Le serveur renvoie un code `ERROR|400|Syntaxe invalide`.
-2. **Erreurs Métier (Règles non respectées) :** Si l'action n'est pas permise par le cahier des charges (fonds insuffisants, tentative de vote double, action sur une carte inactive), le Contrôleur bloque l'opération. L'action n'est pas inscrite dans la blockchain et le serveur renvoie `ERROR|403|Motif du refus`. Le client JavaFX intercepte ce message pour afficher une notification visuelle (ex: popup rouge) sans faire planter l'application.
-3. **Erreurs Réseau et Déconnexions :** Si un client se déconnecte brutalement (fermeture de la socket), le serveur le détecte, libère immédiatement les ressources allouées à ce client et l'enregistre dans les journaux. Toutes les actions acceptées avant la déconnexion demeurent valides dans la blockchain. Ensuite, toute interaction nécessitant l'intervention de cet utilisateur absent sera traitée selon notre règle d'absence (ex: refus automatique ou délai d'expiration).
+**1. Erreurs de Protocole (4xx bas — syntaxe)**
+Si le client envoie un paquet mal formaté (absence du séparateur `|`, commande inconnue, nombre d'arguments incorrect), le Parser du serveur rejette immédiatement la requête sans solliciter le module métier. Aucune inscription en blockchain n'a lieu, puisque l'action n'a même pas été identifiée.
+
+**2. Erreurs Métier (4xx — règles non respectées)**
+Si l'action est syntaxiquement valide mais interdite par les règles définies dans `regles-metier.md` (carte inexistante, droits insuffisants, action sur une carte inactive, recommandation déjà active, etc.), le Contrôleur bloque l'opération. L'action n'est **pas** inscrite dans la blockchain.
+
+**3. Erreurs Réseau et Déconnexions (5xx / codes dédiés)**
+Recouvre les incidents indépendants de la validité de la demande : déconnexion brutale d'un client, serveur ayant atteint son nombre maximum d'utilisateurs connectés. Si un client se déconnecte, le serveur détecte la fermeture de la socket, libère immédiatement les ressources allouées et l'enregistre dans les journaux. Toutes les actions acceptées avant la déconnexion demeurent valides dans la blockchain. Toute interaction nécessitant ensuite l'intervention de cet utilisateur absent est traitée selon la règle d'absence définie dans `regles-metier.md`.
+
+**Format des réponses d'erreur**
+Toutes les erreurs suivent le même format, quelle que soit leur catégorie :
+
+    ERROR|<code>|<message>
+
+Le client JavaFX intercepte ce message pour afficher une notification visuelle (popup) sans faire planter l'application ni bloquer l'interface.
+
