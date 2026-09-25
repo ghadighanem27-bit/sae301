@@ -39,7 +39,7 @@ Reprend les attributs minimaux imposés par le cahier des charges pour une carte
 
 | Méthode                                                                                                    | Retour       | Description                                                                                      |
 |-------------------------------------------------------------------------------------------------------------|--------------|----------------------------------------------------------------------------------------------------|
-| Carte(int id, String titre, String description, int proprietaireId, String createurId, StatutCarte statut, double valeur) | —            | Constructeur complet, utilisé à la réception des données depuis le serveur.                        |
+| Carte(int id, String titre, String description, int proprietaireId, String createurId, StatutCarte statut, double valeur) | -            | Constructeur complet, utilisé à la réception des données depuis le serveur.                        |
 | getId()                                                                                                      | int          | Retourne l'identifiant unique de la carte.                                                         |
 | getTitre()                                                                                                   | String       | Retourne le libellé de l'objet recommandé.                                                         |
 | getDescription()                                                                                             | String       | Retourne la description de la carte.                                                               |
@@ -69,7 +69,7 @@ Permet de lister les utilisateurs connectés et de suivre leurs actions dans le 
 
 | Méthode                              | Retour  | Description                                                        |
 |----------------------------------------|---------|---------------------------------------------------------------------|
-| Utilisateur(int id, String pseudo)    | —       | Constructeur minimal à la connexion, avant réception de la réputation. |
+| Utilisateur(int id, String pseudo)    | -       | Constructeur minimal à la connexion, avant réception de la réputation. |
 | getId()                               | int     | Retourne l'identifiant unique de l'utilisateur.                    |
 | getPseudo()                           | String  | Retourne le nom affiché dans l'interface.                          |
 | getValeur()                           | int     | Retourne le score de réputation courant.                           |
@@ -96,7 +96,7 @@ Score de réputation calculé par le serveur (ex. : cartes possédées, recomman
 
 | Méthode                                                                                       | Retour     | Description                                                                       |
 |--------------------------------------------------------------------------------------------------|------------|-------------------------------------------------------------------------------------|
-| Battle(int id, int carteAId, int carteBId)                                                     | —          | Constructeur au lancement d'une battle, avant les premiers votes.                   |
+| Battle(int id, int carteAId, int carteBId)                                                     | -          | Constructeur au lancement d'une battle, avant les premiers votes.                   |
 | getId()                                                                                         | int        | Retourne l'identifiant unique de la battle.                                        |
 | getCarteAId()                                                                                   | int        | Retourne l'identifiant de la première carte engagée.                              |
 | getCarteBId()                                                                                   | int        | Retourne l'identifiant de la seconde carte engagée.                               |
@@ -132,7 +132,7 @@ Lie un utilisateur à une carte et permet de retrouver, côté client, les carte
 
 | Méthode                                                        | Retour  | Description                                                                          |
 |-------------------------------------------------------------------|---------|-----------------------------------------------------------------------------------------|
-| Recommandation(int id, int utilisateurId, int carteId, long horodatage) | —  | Constructeur à la création ; active vaut true par défaut.                             |
+| Recommandation(int id, int utilisateurId, int carteId, long horodatage) | -  | Constructeur à la création ; active vaut true par défaut.                             |
 | getId()                                                        | int     | Retourne l'identifiant unique de la recommandation.                                   |
 | getUtilisateurId()                                             | int     | Retourne l'identifiant de l'utilisateur ayant émis la recommandation.                 |
 | getCarteId()                                                   | int     | Retourne l'identifiant de la carte recommandée.                                       |
@@ -159,7 +159,7 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 
 | Méthode                                                            | Retour       | Description                                                                          |
 |------------------------------------------------------------------------|--------------|-----------------------------------------------------------------------------------------|
-| ActionCarte(int id, int carteId, int utilisateurId, TypeAction type)  | —            | Constructeur à l'émission d'une demande ; statut initialisé à EN_ATTENTE.             |
+| ActionCarte(int id, int carteId, int utilisateurId, TypeAction type)  | -            | Constructeur à l'émission d'une demande ; statut initialisé à EN_ATTENTE.             |
 | getId()                                                            | int          | Retourne l'identifiant unique de l'action.                                            |
 | getCarteId()                                                       | int          | Retourne l'identifiant de la carte concernée.                                         |
 | getUtilisateurId()                                                 | int          | Retourne l'identifiant de l'utilisateur à l'origine de la demande.                    |
@@ -182,7 +182,7 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 
  # 3.0. Couche réseau: classe NetworkClient
 
-Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C — envoi des demandes d'action et réception asynchrone des réponses — sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
+Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C - envoi des demandes d'action et réception asynchrone des réponses - sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
 
 | Attribut       | Type                        | Description                                                                    |
 |----------------|-----------------------------|-----------------------------------------------------------------------------------|
@@ -234,7 +234,7 @@ Gère l'écran d'accueil de l'application : saisie de l'adresse IP, du port du s
 
 | Méthode                                  | Retour | Description                                                                                          |
 |--------------------------------------------|--------|----------------------------------------------------------------------------------------------------------|
-| ConnexionController(NetworkClient networkClient) | —  | Construit l'interface en Java (instanciation des composants, positionnement dans racine) et enregistre la référence réseau. |
+| ConnexionController(NetworkClient networkClient) | -  | Construit l'interface en Java (instanciation des composants, positionnement dans racine) et enregistre la référence réseau. |
 | construireInterface()                      | void   | Crée et assemble les composants graphiques (champs, bouton, label) et attache les gestionnaires d'événements. |
 | getRacine()                                | VBox   | Retourne le conteneur racine, pour intégration dans la fenêtre principale (Scene). |
 | onConnecterClicked()                       | void   | Gestionnaire attaché via boutonConnecter.setOnAction(...) ; lit les champs saisis. |
@@ -265,7 +265,7 @@ Vue principale de l'application, affichée juste après la connexion. Elle centr
 
 | Méthode                                       | Retour | Description                                                                                                  |
 |--------------------------------------------------|--------|------------------------------------------------------------------------------------------------------------------|
-| DashboardController(NetworkClient networkClient, Utilisateur utilisateurCourant) | — | Construit l'interface en Java, initialise les listes observables et s'enregistre comme écouteur auprès de NetworkClient. |
+| DashboardController(NetworkClient networkClient, Utilisateur utilisateurCourant) | - | Construit l'interface en Java, initialise les listes observables et s'enregistre comme écouteur auprès de NetworkClient. |
 | construireInterface()                            | void   | Crée et assemble les composants graphiques (ListView, boutons) et lie les listes observables aux vues. |
 | getRacine()                                      | BorderPane | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
 | afficherContexteRestaure(List<Carte> cartes, List<Recommandation> recommandations, List<Battle> battles, List<ActionCarte> actions) | void | Peuple les listes de l'interface à réception du contexte restauré à la connexion. |
@@ -300,7 +300,7 @@ Vue dédiée au suivi et au vote d'une battle sélectionnée depuis le tableau d
 
 | Méthode                             | Retour | Description                                                                                            |
 |----------------------------------------|--------|----------------------------------------------------------------------------------------------------------|
-| BattleController(NetworkClient networkClient, Battle battle) | — | Construit l'interface en Java à partir de la battle sélectionnée et s'enregistre comme écouteur réseau. |
+| BattleController(NetworkClient networkClient, Battle battle) | - | Construit l'interface en Java à partir de la battle sélectionnée et s'enregistre comme écouteur réseau. |
 | construireInterface()                  | void   | Crée et assemble les composants graphiques (labels, boutons) et attache les gestionnaires d'événements. |
 | getRacine()                            | VBox   | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
 | afficherBattle(Battle battle)          | void   | Charge les données d'une battle et met à jour l'affichage (cartes, scores, temps restant). |
@@ -326,7 +326,7 @@ Vue permettant à l'utilisateur de saisir le titre et la description d'une nouve
 
 | Méthode                             | Retour  | Description                                                                                      |
 |----------------------------------------|---------|----------------------------------------------------------------------------------------------------|
-| CreationCarteController(NetworkClient networkClient) | — | Construit l'interface en Java et enregistre la référence réseau. |
+| CreationCarteController(NetworkClient networkClient) | - | Construit l'interface en Java et enregistre la référence réseau. |
 | construireInterface()                  | void    | Crée et assemble les composants graphiques (champs, bouton) et attache les gestionnaires d'événements. |
 | getRacine()                            | VBox    | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
 | onValiderCreationClicked()             | void    | Gestionnaire attaché via boutonValider.setOnAction(...) ; lit les champs saisis. |
