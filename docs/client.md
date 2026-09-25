@@ -195,6 +195,8 @@ Le Modèle s'appuie sur quatre énumérations pour représenter de façon sûre 
 
  # 3.0. Couche réseau
 
+Cette partie regroupe les deux éléments qui assurent la communication entre le client et le serveur : la classe `NetworkClient`, qui gère la socket TCP et l'envoi des demandes, et l'interface `NetworkListener`, qui permet aux Contrôleurs de recevoir les réponses du serveur de façon asynchrone. Comme précisé en section 1, cette couche ne fait partie d'aucun des trois éléments du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et centralise l'ensemble des traitements réseau du client en un point unique.
+
  # 3.1. Classe NetworkClient
 
 Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C - envoi des demandes d'action et réception asynchrone des réponses - sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
@@ -232,7 +234,6 @@ Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît 
 
 Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
 
-Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
 
 | Méthode                                              | Retour | Description                                                                                  |
 |--------------------------------------------------------|--------|--------------------------------------------------------------------------------------------------|
@@ -245,7 +246,7 @@ Cette interface définit le contrat de notification entre `NetworkClient` et les
 
 # 4. Contrôleurs et interfaces graphiques (couche Contrôleur/Vue)
 
-Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. En l'absence de FXML, chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
+Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. Chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
 
 
 # 4.1. Classe ClientApplication
