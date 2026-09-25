@@ -37,6 +37,24 @@ Reprend les attributs minimaux imposés par le cahier des charges pour une carte
 | statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE - reflète l'état côté serveur. |
 | valeur | double | Valeur de la carte telle que calculée et transmise par le serveur. |
 
+| Méthode                                                                                                    | Retour       | Description                                                                                      |
+|-------------------------------------------------------------------------------------------------------------|--------------|----------------------------------------------------------------------------------------------------|
+| Carte(int id, String titre, String description, int proprietaireId, String createurId, StatutCarte statut, double valeur) | —            | Constructeur complet, utilisé à la réception des données depuis le serveur.                        |
+| getId()                                                                                                      | int          | Retourne l'identifiant unique de la carte.                                                         |
+| getTitre()                                                                                                   | String       | Retourne le libellé de l'objet recommandé.                                                         |
+| getDescription()                                                                                             | String       | Retourne la description de la carte.                                                               |
+| getProprietaireId()                                                                                          | int          | Retourne l'identifiant du propriétaire courant.                                                    |
+| getCreateurId()                                                                                              | String       | Retourne l'identifiant du créateur d'origine.                                                      |
+| getStatut()                                                                                                  | StatutCarte  | Retourne le statut courant de la carte.                                                            |
+| setStatut(StatutCarte statut)                                                                                | void         | Met à jour le statut local suite à un message du serveur.                                          |
+| getValeur()                                                                                                  | double       | Retourne la valeur courante de la carte.                                                           |
+| setValeur(double valeur)                                                                                     | void         | Met à jour la valeur locale suite à un message du serveur.                                         |
+| estActive()                                                                                                  | boolean      | Renvoie statut == StatutCarte.ACTIVE. Sert à filtrer les cartes proposables à une action.           |
+| estPossedeePar(int utilisateurId)                                                                            | boolean      | Renvoie proprietaireId == utilisateurId. Sert à construire l'affichage « mes cartes ».             |
+| mettreAJour(StatutCarte statut, int proprietaireId, double valeur)                                           | void         | Met à jour l'état local (statut, propriétaire, valeur) à partir d'un message serveur.              |
+| equals(Object o)                                                                                             | boolean      | Égalité basée uniquement sur id.                                                                    |
+| hashCode()                                                                                                   | int          | Cohérent avec equals, basé sur id.                                                                  |
+| toString()                                                                                                   | String       | Représentation lisible pour le débogage et les logs.                                               |
 
 # 2.2. Classe Utilisateur
 
@@ -49,6 +67,19 @@ Permet de lister les utilisateurs connectés et de suivre leurs actions dans le 
 | valeur | int | Score de réputation calculé par le serveur (ex. : cartes possédées, recommandations reçues). |
 | connecte | boolean | Indique si l'utilisateur est actuellement connecté au serveur. |
 
+| Méthode                              | Retour  | Description                                                        |
+|----------------------------------------|---------|---------------------------------------------------------------------|
+| Utilisateur(int id, String pseudo)    | —       | Constructeur minimal à la connexion, avant réception de la réputation. |
+| getId()                               | int     | Retourne l'identifiant unique de l'utilisateur.                    |
+| getPseudo()                           | String  | Retourne le nom affiché dans l'interface.                          |
+| getValeur()                           | int     | Retourne le score de réputation courant.                           |
+| setValeur(int valeur)                 | void    | Met à jour le score de réputation suite à un message du serveur.  |
+| isConnecte()                          | boolean | Indique si l'utilisateur est connecté.                             |
+| setConnecte(boolean connecte)         | void    | Met à jour l'état de connexion suite à un message du serveur.     |
+| mettreAJour(int valeur, boolean connecte) | void | Met à jour la réputation et l'état de connexion.                   |
+| equals(Object o)                      | boolean | Égalité basée uniquement sur id.                                    |
+| hashCode()                            | int     | Cohérent avec equals, basé sur id.                                  |
+| toString()                            | String  | Représentation lisible (pseudo + statut de connexion).             |
 
 # 2.3. Classe Battle
 
@@ -63,6 +94,29 @@ Score de réputation calculé par le serveur (ex. : cartes possédées, recomman
 | etat | EtatBattle (enum) | EN_COURS ou TERMINEE. |
 | idGagnant | int | Identifiant de la carte ayant remporté la battle (null si en cours). |
 
+| Méthode                                                                                       | Retour     | Description                                                                       |
+|--------------------------------------------------------------------------------------------------|------------|-------------------------------------------------------------------------------------|
+| Battle(int id, int carteAId, int carteBId)                                                     | —          | Constructeur au lancement d'une battle, avant les premiers votes.                   |
+| getId()                                                                                         | int        | Retourne l'identifiant unique de la battle.                                        |
+| getCarteAId()                                                                                   | int        | Retourne l'identifiant de la première carte engagée.                              |
+| getCarteBId()                                                                                   | int        | Retourne l'identifiant de la seconde carte engagée.                               |
+| getVotesA()                                                                                     | int        | Retourne le nombre de votes reçus par la carte A.                                 |
+| setVotesA(int votesA)                                                                           | void       | Met à jour le nombre de votes de la carte A.                                      |
+| getVotesB()                                                                                     | int        | Retourne le nombre de votes reçus par la carte B.                                 |
+| setVotesB(int votesB)                                                                           | void       | Met à jour le nombre de votes de la carte B.                                      |
+| getTempsRestant()                                                                               | int        | Retourne le temps restant avant clôture, en secondes.                             |
+| setTempsRestant(int tempsRestant)                                                               | void       | Met à jour le temps restant.                                                       |
+| getEtat()                                                                                       | EtatBattle | Retourne l'état courant de la battle.                                              |
+| setEtat(EtatBattle etat)                                                                        | void       | Met à jour l'état de la battle.                                                    |
+| getIdGagnant()                                                                                  | int        | Retourne l'identifiant de la carte gagnante (si terminée).                        |
+| setIdGagnant(int idGagnant)                                                                     | void       | Enregistre la carte gagnante suite au message du serveur.                         |
+| estEnCours()                                                                                    | boolean    | Renvoie etat == EtatBattle.EN_COURS.                                               |
+| estTerminee()                                                                                   | boolean    | Renvoie etat == EtatBattle.TERMINEE.                                               |
+| getVotesTotal()                                                                                 | int        | Renvoie votesA + votesB.                                                            |
+| mettreAJour(int votesA, int votesB, int tempsRestant, EtatBattle etat, int idGagnant)           | void       | Met à jour l'ensemble de l'état de la battle à chaque message serveur.            |
+| equals(Object o)                                                                                | boolean    | Égalité basée uniquement sur id.                                                    |
+| hashCode()                                                                                      | int        | Cohérent avec equals, basé sur id.                                                  |
+| toString()                                                                                      | String     | Représentation lisible (cartes engagées, score, état).                            |
 
 # 2.4. Classe Recommandation
 
@@ -76,6 +130,19 @@ Lie un utilisateur à une carte et permet de retrouver, côté client, les carte
 | horodatage  | long    | Date/heure de l'action, reçue du serveur.        |
 | active      | boolean | false si la recommandation a été annulé par l'utilisateur. |
 
+| Méthode                                                        | Retour  | Description                                                                          |
+|-------------------------------------------------------------------|---------|-----------------------------------------------------------------------------------------|
+| Recommandation(int id, int utilisateurId, int carteId, long horodatage) | —  | Constructeur à la création ; active vaut true par défaut.                             |
+| getId()                                                        | int     | Retourne l'identifiant unique de la recommandation.                                   |
+| getUtilisateurId()                                             | int     | Retourne l'identifiant de l'utilisateur ayant émis la recommandation.                 |
+| getCarteId()                                                   | int     | Retourne l'identifiant de la carte recommandée.                                       |
+| getHorodatage()                                                | long    | Retourne la date/heure de l'action.                                                    |
+| isActive()                                                     | boolean | Indique si la recommandation contribue encore à la valeur de la carte.                |
+| setActive(boolean active)                                      | void    | Met à jour l'état actif/inactif de la recommandation.                                 |
+| repudier()                                                     | void    | Positionne active à false localement, à réception de la confirmation du serveur.      |
+| equals(Object o)                                                | boolean | Égalité basée uniquement sur id.                                                        |
+| hashCode()                                                      | int     | Cohérent avec equals, basé sur id.                                                      |
+| toString()                                                      | String  | Représentation lisible.                                                                 |
 
 # 2.5. Classe ActionCarte
 
@@ -90,6 +157,23 @@ Le cahier des charges décrit trois actions proches par leur cycle de vie : dema
 | statut       | StatutAction (enum) | EN_ATTENTE, ACCEPTEE ou REFUSEE.                 |
 | horodatage   | long                | Date/heure de l'action, reçue du serveur.        |
 
+| Méthode                                                            | Retour       | Description                                                                          |
+|------------------------------------------------------------------------|--------------|-----------------------------------------------------------------------------------------|
+| ActionCarte(int id, int carteId, int utilisateurId, TypeAction type)  | —            | Constructeur à l'émission d'une demande ; statut initialisé à EN_ATTENTE.             |
+| getId()                                                            | int          | Retourne l'identifiant unique de l'action.                                            |
+| getCarteId()                                                       | int          | Retourne l'identifiant de la carte concernée.                                         |
+| getUtilisateurId()                                                 | int          | Retourne l'identifiant de l'utilisateur à l'origine de la demande.                    |
+| getType()                                                          | TypeAction   | Retourne le type de l'action (LEGITIMATION, REVENDICATION, AUTHENTIFICATION).         |
+| getStatut()                                                        | StatutAction | Retourne le statut courant de la demande.                                             |
+| setStatut(StatutAction statut)                                     | void         | Met à jour le statut suite à un message du serveur.                                   |
+| getHorodatage()                                                    | long         | Retourne la date/heure de l'action.                                                    |
+| estEnAttente()                                                     | boolean      | Renvoie statut == StatutAction.EN_ATTENTE.                                            |
+| estAcceptee()                                                      | boolean      | Renvoie statut == StatutAction.ACCEPTEE.                                              |
+| estRefusee()                                                       | boolean      | Renvoie statut == StatutAction.REFUSEE.                                               |
+| mettreAJour(StatutAction statut, long horodatage)                  | void         | Met à jour le statut de la demande à réception de la réponse du serveur.              |
+| equals(Object o)                                                    | boolean      | Égalité basée uniquement sur id.                                                        |
+| hashCode()                                                          | int          | Cohérent avec equals, basé sur id.                                                      |
+| toString()                                                          | String       | Représentation lisible, incluant le type pour distinguer les trois cas.               |
 
 # 2.6. Diagramme de classes
 
