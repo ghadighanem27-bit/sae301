@@ -17,7 +17,7 @@
 | Ghadi GHANEM | Serveur C — réseau, sockets & infrastructure | Module réseau (écoute, acceptation des connexions), charte graphique, gestion du multitâche, boucle principale du serveur ; interface PostgreSQL (libpq) ; initialisation et configuration du serveur sur la VM Azure |
 | Nathan BEYELER & Gabriel BERGEROT | Serveur C — blockchain & BDD | Structure et logique de la blockchain (chaînage, hashage SHA-256, preuve de travail), architecture et schéma relationnel de la base de données PostgreSQL, sauvegarde et restauration du contexte du serveur |
 | Simon ROSA | Client JavaFX + tests | Contrôleurs JavaFX, couche NetworkClient, tests unitaires côté client |
-| Gabriel BOURDAS | Client JavaFX & protocole | Vues FXML, modèle client (POJO), intégration graphique, protocole applicatif (sockets), diagrammes de séquence, charte graphique |
+| Gabriel BOURDAS | Client JavaFX & protocole | modèle client (POJO), intégration graphique, protocole applicatif (sockets), diagrammes de séquence, charte graphique |
 
 ## Rôle transversal : gestion de projet
 
