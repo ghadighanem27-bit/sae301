@@ -30,7 +30,7 @@ sequenceDiagram
         C-->>U: Mise à jour de l'interface (Nouveau propriétaire)
         
     else Utilisateur NON légitimé (Erreur)
-        note over M: ❌ Échec de la vérification :<br/>Droits insuffisants
+        note over M: Échec de la vérification :<br/>Droits insuffisants
         M-->>P: Retour erreur (Code 403)
         P-->>R: Encodage de l'erreur : "ERROR|403|Non légitimé"
         R-->>C: Envoi TCP du refus

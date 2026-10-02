@@ -34,7 +34,7 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 
 | Phase | Livrable | Échéance |
 |---|---|---|
-| Phase 1 | Spécification technique | 02/10/2026 |
+| Phase 1 | Spécification technique | 10/10/2026 |
 | Phase 2 | Codage et tests | 18/12/2026 |
 | Phase 3 | Qualité | 15/01/2027 |
 | Phase 4 | Présentation et démonstration | 19/01/2027 |
