@@ -86,7 +86,7 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
             +int index
             +long timestamp
             +char author[33]
-            +char data[256]
+            +char data[1024]
             +char prev_hash[65]
             +long nonce
             +char hash[65]
@@ -116,7 +116,7 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 **Sécurité et prévisibilité mémoire**
 
-> Le typage statique des tableaux de caractères (`char hash[65]`, `char data[256]`) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 (64 caractères hexadécimaux + terminateur nul) et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
+> Le typage statique des tableaux de caractères (`char hash[65]`, `char data[1024]`) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 (64 caractères hexadécimaux + terminateur nul) et pour borner le volume des données embarquées. Le champ `data` est fixé à 1024 caractères afin de contenir le JSON d'une création de carte, qui embarque désormais une URL d'image (200 caractères maximum) en plus de la description. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
 
 ## 4. Modèle de la base de données
 
@@ -143,7 +143,7 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
             string creator FK
             string owner FK
             statut_carte statut
-            string image
+            string image_url "nullable, 200 car. max"
             string ville
             string pays
             string description
@@ -253,11 +253,12 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 **UTILISATEUR** (<u>pseudo</u>, hash_mdp, nb_aleatoire)
 
-**CARTE** (<u>id_carte</u>, #creator, #owner, statut, image, ville, pays, description, nb_recommandations, #bloc_creation)
+**CARTE** (<u>id_carte</u>, #creator, #owner, statut, image_url, ville, pays, description, nb_recommandations, #bloc_creation)
 - `#creator` référence `UTILISATEUR.pseudo`
 - `#owner` référence `UTILISATEUR.pseudo`
 - `#bloc_creation` référence `BLOCKCHAIN.index`
 - `statut` ∈ statut_carte
+- `image_url` : TEXT nullable, URL `http(s)` de 200 caractères maximum (`CHECK (char_length(image_url) <= 200)`), validée par le serveur ; immuable après création comme le reste de la carte
 
 **BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
@@ -323,7 +324,7 @@ BLOCK = {
 }
 ```
 
-Cette structure logique correspond directement à la structure C `Bloc` décrite en section 3 (`char data[256]` contenant la sérialisation JSON du champ `data` ci-dessous).
+Cette structure logique correspond directement à la structure C `Bloc` décrite en section 3 (`char data[1024]` contenant la sérialisation JSON du champ `data` ci-dessous).
 
 ### 5.2 Format du champ `data`
 
@@ -339,7 +340,7 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 | # | fonction | author | contenu | effet sur la BDD au replay |
 |---|---|---|---|---|
 | 0 | `GENESIS` | `NULL` | `{}` | rien |
-| 1 | `CREATE_CARTE` | créateur | `{id_carte, ville, pays, description, image}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='active', nb_recommandations=0, bloc_creation=index, ...)` |
+| 1 | `CREATE_CARTE` | créateur | `{id_carte, ville, pays, description, image_url}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='active', nb_recommandations=0, bloc_creation=index, ...)` |
 | 2 | `RECOMMANDER` | recommandeur | `{id_carte}` | `INSERT RECOMMANDATION(pseudo=author, id_carte, active=true, bloc_creation=index)`, puis `CARTE.nb_recommandations += 1` |
 | 3 | `REPUDIER` | recommandeur | `{id_carte}` | `UPDATE RECOMMANDATION SET active=false, bloc_repudiation=index WHERE pseudo=author AND id_carte=... AND active=true`, puis `nb_recommandations -= 1` |
 | 4 | `LANCER_BATTLE` | initiateur | `{id_battle, carte_a, carte_b, fin_prevue}` | `INSERT BATTLE(id_battle, createur_battle=author, carte_a, carte_b, votes_a=0, votes_b=0, statut='en_cours', bloc_debut=index)` |

@@ -35,14 +35,16 @@ Reprend les attributs minimaux imposés par le cahier des charges pour une carte
 | proprietaireId | int | Identifiant de l'utilisateur propriétaire courant. |
 | createurId | String | Identifiant de l'utilisateur créateur d'origine. |
 | statut | StatutCarte (enum) | ACTIVE, INACTIVE ou ARCHIVEE - reflète l'état côté serveur. |
+| imageUrl | String | URL de l'image de la carte (facultative, null ou vide si absente), transmise par le serveur ; immuable après création. |
 | nb_recommandation  | double | Nombre de recommandation de la carte telle que calculée et transmise par le serveur. |
 
 | Méthode                                                                                                    | Retour       | Description                                                                                      |
 |-------------------------------------------------------------------------------------------------------------|--------------|----------------------------------------------------------------------------------------------------|
-| Carte(int id, String titre, String description, int proprietaireId, String createurId, StatutCarte statut, double valeur) | -            | Constructeur complet, utilisé à la réception des données depuis le serveur.                        |
+| Carte(int id, String titre, String description, int proprietaireId, String createurId, StatutCarte statut, double valeur, String imageUrl) | -            | Constructeur complet, utilisé à la réception des données depuis le serveur.                        |
 | getId()                                                                                                      | int          | Retourne l'identifiant unique de la carte.                                                         |
 | getTitre()                                                                                                   | String       | Retourne le libellé de l'objet recommandé.                                                         |
 | getDescription()                                                                                             | String       | Retourne la description de la carte.                                                               |
+| getImageUrl()                                                                                                | String       | Retourne l'URL de l'image de la carte (peut être vide). |
 | getProprietaireId()                                                                                          | int          | Retourne l'identifiant du propriétaire courant.                                                    |
 | getCreateurId()                                                                                              | String       | Retourne l'identifiant du créateur d'origine.                                                      |
 | getStatut()                                                                                                  | StatutCarte  | Retourne le statut courant de la carte.                                                            |
@@ -195,6 +197,8 @@ Le Modèle s'appuie sur quatre énumérations pour représenter de façon sûre 
 
  # 3.0. Couche réseau
 
+Cette partie regroupe les deux éléments qui assurent la communication entre le client et le serveur : la classe `NetworkClient`, qui gère la socket TCP et l'envoi des demandes, et l'interface `NetworkListener`, qui permet aux Contrôleurs de recevoir les réponses du serveur de façon asynchrone. Comme précisé en section 1, cette couche ne fait partie d'aucun des trois éléments du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et centralise l'ensemble des traitements réseau du client en un point unique.
+
  # 3.1. Classe NetworkClient
 
 Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît ni la Vue ni les événements utilisateur, et ne contient aucune règle métier. Son unique rôle est de gérer la socket TCP vers le serveur C - envoi des demandes d'action et réception asynchrone des réponses - sans jamais bloquer le thread JavaFX, conformément à la contrainte du cahier des charges. Les Contrôleurs lui délèguent l'ensemble des traitements réseau et sont notifiés en retour via le pattern observateur (interface `NetworkListener`), ce qui centralise la communication avec le serveur en un point unique du code plutôt que de la disperser dans chaque écran.
@@ -213,7 +217,7 @@ Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît 
 | connecter(String adresseIp, int port)                           | boolean | Ouvre la socket vers le serveur, démarre le thread d'écoute des messages entrants. Ne bloque pas l'UI (exécuté en Task). |
 | deconnecter()                                                    | void    | Ferme proprement la socket et arrête le thread d'écoute, libère les ressources côté client.                     |
 | estConnecte()                                                    | boolean | Indique si la socket est actuellement ouverte avec le serveur.                                                   |
-| envoyerCreationCarte(String titre, String description)          | void    | Envoie une demande de création de carte au serveur, de façon asynchrone.                                        |
+| envoyerCreationCarte(String titre, String pays, String description, String imageUrl) | void | Envoie une demande de création de carte au serveur, de façon asynchrone. |
 | envoyerRecommandation(int carteId)                               | void    | Envoie une demande de recommandation pour une carte donnée.                                                     |
 | envoyerRepudiation(int recommandationId)                         | void    | Envoie une demande de répudiation d'une recommandation.                                                          |
 | envoyerLancementBattle(int carteAId, int carteBId)               | void    | Envoie une demande de lancement de battle entre deux cartes.                                                    |
@@ -232,7 +236,6 @@ Cette classe n'appartient à aucune des trois couches du MVC : elle ne connaît 
 
 Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
 
-Cette interface définit le contrat de notification entre `NetworkClient` et les Contrôleurs. Elle permet à `NetworkClient` de notifier les Contrôleurs sans connaître leur type concret (pattern observateur), et à chaque Contrôleur de ne réagir qu'aux événements réseau qui le concernent. Toutes les méthodes sont appelées de façon asynchrone par `NetworkClient` via `Platform.runLater(...)`, ce qui garantit que la mise à jour de l'interface reste toujours effectuée sur le thread JavaFX, même si le message est reçu sur `threadEcoute`.
 
 | Méthode                                              | Retour | Description                                                                                  |
 |--------------------------------------------------------|--------|--------------------------------------------------------------------------------------------------|
@@ -245,7 +248,7 @@ Cette interface définit le contrat de notification entre `NetworkClient` et les
 
 # 4. Contrôleurs et interfaces graphiques (couche Contrôleur/Vue)
 
-Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. En l'absence de FXML, chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
+Cette partie regroupe les classes JavaFX du client : `ConnexionController`, `DashboardController`, `BattleController` et `CreationCarteController`. Chaque Contrôleur construit lui-même son interface en Java (instanciation des composants graphiques, positionnement dans un conteneur, attachement des gestionnaires d'événements via `setOnAction(...)`), et joue donc à la fois le rôle de Contrôleur et de Vue au sens du patron MVC décrit en section 1. Aucun de ces Contrôleurs n'accède directement à la socket ou n'applique de règle métier : ils délèguent systématiquement les échanges avec le serveur à `NetworkClient` et se contentent d'afficher les données du Modèle qu'ils reçoivent en retour, via l'interface `NetworkListener`.
 
 
 # 4.1. Classe ClientApplication
@@ -363,13 +366,15 @@ Vue dédiée au suivi et au vote d'une battle sélectionnée depuis le tableau d
 
 # 4.5. Classe CreationCarteController
 
-Vue permettant à l'utilisateur de saisir le titre et la description d'une nouvelle carte, avant d'envoyer la demande au serveur. Elle reste ouverte en cas de refus pour permettre à l'utilisateur de corriger sa saisie, et se ferme automatiquement dès confirmation de la création par le serveur.
+Vue permettant à l'utilisateur de saisir le titre, le pays, la description et, facultativement, l'URL d'une image pour une nouvelle carte, avant d'envoyer la demande au serveur. Elle reste ouverte en cas de refus pour permettre à l'utilisateur de corriger sa saisie, et se ferme automatiquement dès confirmation de la création par le serveur.
 
 | Attribut          | Type       | Description                                                              |
 |-------------------|------------|------------------------------------------------------------------------------|
 | racine            | VBox       | Conteneur racine de la vue, construit et peuplé en Java.                 |
 | champTitre        | TextField  | Champ de saisie du titre de la carte.                                    |
 | champDescription  | TextArea   | Champ de saisie de la description de la carte.                           |
+| champPays         | TextField  | Champ de saisie du pays de la ville.                                     |
+| champImageUrl     | TextField  | Champ de saisie de l'URL de l'image (facultatif).                       |
 | labelErreur       | Label      | Zone d'affichage d'un refus renvoyé par le serveur.                      |
 | boutonValider     | Button     | Bouton déclenchant l'envoi de la demande de création.                    |
 | networkClient     | NetworkClient | Référence vers la couche réseau, utilisée pour envoyer la demande.   |
@@ -380,8 +385,8 @@ Vue permettant à l'utilisateur de saisir le titre et la description d'une nouve
 | construireInterface()                  | void    | Crée et assemble les composants graphiques (champs, bouton) et attache les gestionnaires d'événements. |
 | getRacine()                            | VBox    | Retourne le conteneur racine, pour intégration dans la fenêtre principale. |
 | onValiderCreationClicked()             | void    | Gestionnaire attaché via boutonValider.setOnAction(...) ; lit les champs saisis. |
-| validerChampsSaisie()                  | boolean | Vérifie que le titre et la description sont renseignés avant envoi (contrôle de forme uniquement). |
-| envoyerDemandeCreationAsync(String titre, String description) | void | Appelle NetworkClient.envoyerCreationCarte(...) et revient au Dashboard sans bloquer l'UI. |
+| validerChampsSaisie()                  | boolean | Vérifie que le titre, le pays et la description sont renseignés et que l'URL d'image, si fournie, commence par `http://` ou `https://` (contrôle de forme uniquement, la validation reste côté serveur). |
+| envoyerDemandeCreationAsync(String titre, String pays, String description, String imageUrl) | void | Appelle NetworkClient.envoyerCreationCarte(...) et revient au Dashboard sans bloquer l'UI. |
 | onCarteRecue(Carte carte)              | void    | Callback réseau : si la carte reçue correspond à la demande envoyée, confirme la création et ferme la vue. |
 | onErreurRecue(String message)          | void    | Callback réseau : met à jour labelErreur sans fermer la vue, pour permettre une correction. |
 
@@ -389,3 +394,5 @@ Vue permettant à l'utilisateur de saisir le titre et la description d'une nouve
 # 5. Diagramme de classe architecture applicative (Contrôleurs et réseau)
 
 ![Diagramme de classe - Architecture applicative (Contrôleurs et réseau)](image_Client/DiagrammeJavaFX.png)
+
+> **Affichage de l'image :** les vues chargent l'image avec `new Image(url, true)` (chargement en arrière-plan, le thread JavaFX n'est jamais bloqué) et affichent une image par défaut si `imageUrl` est vide ou si le chargement échoue.
