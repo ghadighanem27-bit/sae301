@@ -35,9 +35,8 @@ en cohérence avec le thème choisi par le groupe : des cartes représentant des
 ## 6. Conditions de vote dans une battle
 
 * **Durée du vote :** 60 secondes à partir du lancement
-* **Nombre de votants requis :** aucun minimum / minimum de N votants
-* **Droit de vote :** *tous les utilisateurs connectés, le créateur des cartes 
-  exclu
+* **Nombre de votants requis :** aucun minimum
+* **Droit de vote :** tous les utilisateurs connectés, à l'exclusion des créateurs des cartes engagées dans la battle
 * **Égalité :** prolongation de 2 minutes et 30 secondes
 * **Absence de votes :** la battle est annulée
 
@@ -45,8 +44,7 @@ en cohérence avec le thème choisi par le groupe : des cartes représentant des
 
 * **Règle de victoire :** la carte ayant le plus de votes à la fin du délai gagne.
 * **Effet sur la carte perdante :** archivée
-* **Traitement des légitimations/revendications/authentifications de la carte perdante :** 
-   conservées mais associées à la carte fusionnée
+* **Traitement des légitimations/revendications/authentifications de la carte perdante :** conservées, mais rattachées à la carte gagnante
 
 ## 8. Légitimation
 
@@ -66,6 +64,7 @@ en cohérence avec le thème choisi par le groupe : des cartes représentant des
 
 ## 10. Authentification d'une carte
 
+* **Processus :** un utilisateur légitimé sur une carte peut l'authentifier à tout moment ; l'action est automatique dès lors que la légitimité est vérifiée.
 * **Effets :** badge visuel "authentifié", pas d'effet sur la valeur
 
 ## 11. Partage ciblé
