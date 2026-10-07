@@ -444,23 +444,7 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
 - `#id_carte` référence `CARTE.id_carte`
 - `#bloc` référence `BLOCKCHAIN.index`
 - `UNIQUE(id_battle, pseudo)`
-- `id_carte` doit valoir `BATTLE.carte_a` ou `BATTLE.carte_b` de la battle `id_battle`. Cette contrainte porte sur une autre table et ne peut pas s'écrire en `CHECK` : le Contrôleur la vérifie avant de miner le bloc (refus 422), et la base la garantit par un trigger :
-
-```sql
-CREATE FUNCTION check_vote_carte() RETURNS trigger AS $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM battle
-                 WHERE id_battle = NEW.id_battle
-                   AND NEW.id_carte IN (carte_a, carte_b)) THEN
-    RAISE EXCEPTION 'carte % hors de la battle %', NEW.id_carte, NEW.id_battle;
-  END IF;
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_vote_carte BEFORE INSERT ON vote
-  FOR EACH ROW EXECUTE FUNCTION check_vote_carte();
-```
+- `id_carte` doit valoir `BATTLE.carte_a` ou `BATTLE.carte_b` de la battle `id_battle`
 
 ---
 
