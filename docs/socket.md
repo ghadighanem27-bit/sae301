@@ -59,27 +59,11 @@ Conformément aux exigences du cahier des charges, le protocole supporte l'inté
 | **Demander une légitimation** | LEGITIMATE\|idCarte | OK_LEGITIMATE\|idCarte\|statut |
 | **Revendiquer une carte** | CLAIM\|idCarte | OK_CLAIM\|idCarte\|nouveauProprietaireId |
 | **Authentifier une carte** | AUTHENTICATE\|idCarte | OK_AUTHENTICATE\|idCarte\|sceauAuthenticite |
+| **Arrêt du serveur** (notification) | *Aucune : message émis par le serveur, jamais par un client* | SERVER_SHUTDOWN |
+
+`SERVER_SHUTDOWN` est le seul message envoyé spontanément par le serveur, sans requête préalable du client. Il n'existe volontairement aucune commande d'arrêt côté client : l'arrêt est déclenché uniquement depuis la console du serveur (voir `architecture.md`, section 6).
 
 ### 5.4. Gestion des Erreurs, Refus et Déconnexions
-
-Le client ne fait pas autorité sur l'état de la plateforme ; il se contente de demander des actions. C'est le serveur qui valide ou refuse systématiquement les opérations, selon trois catégories d'erreurs. La liste complète des cas traités et de leurs codes est détaillée dans `regles-metier.md` (§12) ; cette section décrit uniquement le mécanisme de traitement.
-
-**1. Erreurs de Protocole (4xx bas — syntaxe)**
-Si le client envoie un paquet mal formaté (absence du séparateur `|`, commande inconnue, nombre d'arguments incorrect), le Parser du serveur rejette immédiatement la requête sans solliciter le module métier. Aucune inscription en blockchain n'a lieu, puisque l'action n'a même pas été identifiée.
-
-**2. Erreurs Métier (4xx — règles non respectées)**
-Si l'action est syntaxiquement valide mais interdite par les règles définies dans `regles-metier.md` (carte inexistante, droits insuffisants, action sur une carte inactive, recommandation déjà active, etc.), le Contrôleur bloque l'opération. L'action n'est **pas** inscrite dans la blockchain.
-
-**3. Erreurs Réseau et Déconnexions (5xx / codes dédiés)**
-Recouvre les incidents indépendants de la validité de la demande : déconnexion brutale d'un client, serveur ayant atteint son nombre maximum d'utilisateurs connectés. Si un client se déconnecte, le serveur détecte la fermeture de la socket, libère immédiatement les ressources allouées et l'enregistre dans les journaux. Toutes les actions acceptées avant la déconnexion demeurent valides dans la blockchain. Toute interaction nécessitant ensuite l'intervention de cet utilisateur absent est traitée selon la règle d'absence définie dans `regles-metier.md`.
-
-**Format des réponses d'erreur**
-Toutes les erreurs suivent le même format, quelle que soit leur catégorie :
-
-    ERROR|<code>|<message>
-
-Le client JavaFX intercepte ce message pour afficher une notification visuelle (popup) sans faire planter l'application ni bloquer l'interface.
-
 
 Le client ne fait pas autorité sur l'état de la plateforme ; il se contente de demander des actions. C'est le serveur qui valide ou refuse systématiquement les opérations, selon trois catégories d'erreurs. La liste complète des cas traités et de leurs codes est détaillée dans `regles-metier.md` (§12) ; cette section décrit uniquement le mécanisme de traitement.
 
@@ -98,3 +82,28 @@ Toutes les erreurs suivent le même format, quelle que soit leur catégorie :
     ERROR|<code>|<message>
 
 Le client JavaFX intercepte ce message pour afficher une notification visuelle (popup) sans faire planter l'application ni bloquer l'interface.
+
+### 5.5. Arrêt propre du serveur
+
+Lorsque l'administrateur arrête le serveur (signal `SIGINT` / `SIGTERM` ou commande `stop` sur la console), le serveur prévient chaque client connecté avant de fermer les sockets :
+
+    SERVER_SHUTDOWN
+
+Le traitement suit les règles suivantes :
+
+* **Côté serveur :** dès l'arrêt demandé, le serveur n'accepte plus de nouvelle connexion et refuse toute nouvelle requête avec `ERROR|503|Serveur en cours d'arrêt`. Les requêtes déjà en cours de traitement (y compris un minage) sont menées à leur terme et inscrites en blockchain avant la fermeture de la socket du client.
+* **Côté client (Java) :** la couche `NetworkClient` reconnaît `SERVER_SHUTDOWN`, n'envoie plus de requête, ferme proprement sa socket et affiche une notification (« Le serveur s'arrête ») au lieu d'une erreur de connexion. L'interface JavaFX reste utilisable en lecture seule jusqu'à sa fermeture.
+* **Cohérence des données :** toutes les actions acceptées avant l'arrêt sont déjà dans la blockchain et sauvegardées en base. Au redémarrage à chaud, le contexte est restauré à partir de PostgreSQL.
+
+```mermaid
+sequenceDiagram
+    participant A as Administrateur
+    participant S as Serveur
+    participant C as Client (JavaFX)
+
+    A->>S: SIGINT / SIGTERM ou commande "stop"
+    S->>S: Fermeture de la socket d'écoute
+    S-->>C: SERVER_SHUTDOWN
+    C->>C: Notification + fermeture de la socket
+    S->>S: Fin des threads, PQfinish, libération mémoire
+```
