@@ -349,3 +349,45 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 | 7 | `LEGITIMATION` | demandeur | `{id_carte}` | `INSERT LEGITIMATION(pseudo=author, id_carte, statut='terminee', bloc=index)` (acceptation automatique, un seul bloc suffit) |
 | 8 | `REVENDICATION` | revendiquant (doit être légitimé) | `{id_carte}` | `INSERT REVENDICATION(pseudo=author, id_carte, statut='terminee', bloc=index)`, puis `UPDATE CARTE SET owner=author` |
 | 9 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(pseudo=author, id_carte, statut='terminee', bloc=index)` |
+
+## 6. Arborescence (des changements pourront être effectués selon l'évolution du projet)
+
+    SAE301/
+    ├── README.md                          # vue d'ensemble + sommaire renvoyant vers docs/
+    │
+    ├── docs/
+    │   ├── architecture.md                # archi serveur, archi client, schéma BDD, blockchain
+    │   ├── client.md                      # modèle client JavaFX (MVC)
+    │   ├── socket.md                      # protocole applicatif, format des messages, erreurs (§5.4)
+    │   ├── roles.md                       # répartition des rôles (ajouté)
+    │   ├── regles-metier.md               # règles métier, points ouverts du §13 (ajouté)
+    │   ├── diagrammes-sequence.md         # diagrammes de séquence (encore manquant — à faire)
+    │   └── Charte_Graphique/
+    │       └── ...                        # images, maquettes, palette de couleurs
+    │
+    ├── server/                            # (phase 2 - code C, vide pour l'instant)
+    │   ├── src/
+    │   │   ├── main.c
+    │   │   ├── network/                   # sockets, gestion multitâche
+    │   │   ├── blockchain/                # bloc, chaînage, SHA-256, preuve de travail
+    │   │   ├── db/                        # interface PostgreSQL (libpq)
+    │   │   └── business/                  # logique métier (cartes, battles, légitimations...)
+    │   ├── include/
+    │   ├── tests/
+    │   └── Makefile
+    │
+    ├── client/                            # (phase 2 - code Java/JavaFX, vide pour l'instant)
+    │   ├── src/
+    │   │   ├── main/
+    │   │   │   ├── java/
+    │   │   │   │   ├── model/             # classes du domaine (Carte, Utilisateur, Battle...)
+    │   │   │   │   ├── controller/        # contrôleurs JavaFX
+    │   │   │   │   ├── view/              # FXML
+    │   │   │   │   └── network/           # NetworkClient (sockets)
+    │   │   │   └── resources/
+    │   │   │       └── fxml/
+    │   │   └── test/
+    │   └── pom.xml (ou build.gradle)
+    │
+    └── db/
+        └── schema.sql                     # script de création des tables PostgreSQL
