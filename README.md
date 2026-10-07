@@ -41,7 +41,7 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 - [Rôles](./docs/roles.md) : répartition des rôles et organisation de l'équipe
 - [Architecture](./docs/architecture.md) : architecture du système, structures de données, schéma de la base de données, format des blocs
 - [Client](./docs/client.md) : architecture du client Java/JavaFX
-- [Cas d'utilisation](./docs/cas_dutilisation.md) : règles métier retenues (cartes, battles, légitimation, revendication, authentification, blockchain)
+- [Règles métier](./docs/regles-metier.md) : règles métier retenues (cartes, battles, légitimation, revendication, authentification, blockchain)
 - [Diagramme de séquence](./docs/diagramme_sequence.md) : traitement d'une requête via sockets
 - [Socket](./docs/socket.md) : protocole de communication
 - [Charte graphique](./docs/Charte_Graphique/Charte_Graphique_Villes.pdf) : identité visuelle et icônes
