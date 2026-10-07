@@ -82,5 +82,5 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 | Phase 2 | Codage et tests | 18/12/2026 | En cours |
 | Phase 3 | Qualité | 15/01/2027 | En cours |
 | Phase 4 | Présentation et démonstration | 19/01/2027 | En cours |
-=======
+
 
