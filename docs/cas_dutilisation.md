@@ -7,7 +7,7 @@
 
 ## 2. Système de Battle
 
-- **Affrontements :** Battle de cartes possible entre n'importe quelles cartes.
+- **Affrontements :** Battle de cartes possible entre n'importe quelles cartes non archivées. Une battle ne peut se dérouler qu'entre deux cartes.
 - **Acceptation :** Les battles sont acceptées automatiquement.
 - **Vote :**
   - **Timer :** 5 minutes.

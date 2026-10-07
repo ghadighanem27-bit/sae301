@@ -133,7 +133,8 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
         }
 
         UTILISATEUR {
-            string pseudo PK
+            int id_utlisateur PK
+            string pseudo 
             string hash_mdp
             int nb_aleatoire
         }
@@ -251,7 +252,7 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 - `#author` référence `UTILISATEUR.pseudo` (nullable)
 - `UNIQUE(hash)`
 
-**UTILISATEUR** (<u>pseudo</u>, hash_mdp, nb_aleatoire)
+**UTILISATEUR** (<u>id_utilisateur</u>, pseudo, hash_mdp, nb_aleatoire)
 
 **CARTE** (<u>id_carte</u>, #creator, #owner, statut, image_url, ville, pays, description, nb_recommandations, #bloc_creation)
 - `#creator` référence `UTILISATEUR.pseudo`
@@ -305,7 +306,7 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 
 ### Domaines (énumérations)
 
-- **statut_carte** = {active, inactive, archivee}
+- **statut_carte** = {active, archivee}
 - **statut** = {en_cours, terminee}
 
 ## 5. Structure de la blockchain : format des blocs et du champ `data`
