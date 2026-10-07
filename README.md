@@ -47,6 +47,33 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 - [Socket](./docs/socket.md) : protocole de communication
 - [Charte graphique](./docs/Charte_Graphique/Charte_Graphique_Villes.pdf) : identité visuelle et icônes
 
+## Arborescence
+
+    SAE301/
+    ├─ [README.md](http://_vscodecontentref_/0)
+    ├─ .git/
+    │
+    ├─ docs/
+    │  ├─ [architecture.md](http://_vscodecontentref_/1)
+    │  ├─ [client.md](http://_vscodecontentref_/2)
+    │  ├─ [diagramme_sequence.md](http://_vscodecontentref_/3)
+    │  ├─ [socket.md](http://_vscodecontentref_/4)
+    │  ├─ [roles.md](http://_vscodecontentref_/5)
+    │  ├─ [cas_dutilisation.md](http://_vscodecontentref_/6)
+    │  ├─ presentation.md
+    │  ├─ regles-metier.md
+    │  │
+    │  ├─ Charte_Graphique/
+    │  │  ├─ Charte_Graphique_Villes.pdf
+    │  │  └─ icones/
+    │  │     └─ ...
+    │  │
+    │  └─ image_Client/
+    │     ├─ DiagrammeJava.png
+    │     └─ DiagrammeJavaFX.png
+    │
+    └─ (aucun dossier serveur / client / database / src présent pour le moment)
+
 ## Avancement
 
 | Phase | Livrable | Échéance | Statut |
