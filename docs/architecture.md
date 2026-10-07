@@ -68,8 +68,6 @@ Le flux de traitement de l'application s'organise selon des modules séquentiels
 
 * **Module Persistance (BDD) :**  Assure la sauvegarde à long terme et le chargement initial en exécutant des requêtes SQL vers une base de données PostgreSQL via la bibliothèque libpq (sur le port 5432).
 
-L'arrêt du serveur et la libération des ressources sont décrits en section 6.
-
 Cette séparation stricte entre l'interface réseau, la validation logique des cartes urbaines et le double stockage (RAM / Persistance relationnelle) garantit la fluidité des échanges, le traitement multitâche et la sécurité des données transactionnelles.
 
 **La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
@@ -319,7 +317,6 @@ Cette séparation stricte entre l'interface réseau, la validation logique des c
 BLOCK = {
   index       // position dans la chaîne (0 = genesis)
   timestamp   // horodatage à la création du bloc
-  author      // FK UTILISATEUR.pseudo, NULL si action déclenchée par le serveur
   data        // voir 5.2 ci-dessous
   prev_hash   // hash du bloc précédent, "0"*64 pour le genesis
   nonce
@@ -336,6 +333,7 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 ```json
 {
   "fonction": "NOM_FONCTION",
+  "author" : "UTILISATEUR.pseudo",
   "contenu": { ... spécifique à la fonction ... }
 }
 ```
@@ -352,93 +350,3 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 | 7 | `LEGITIMATION` | demandeur | `{id_carte}` | `INSERT LEGITIMATION(pseudo=author, id_carte, statut='terminee', bloc=index)` (acceptation automatique, un seul bloc suffit) |
 | 8 | `REVENDICATION` | revendiquant (doit être légitimé) | `{id_carte}` | `INSERT REVENDICATION(pseudo=author, id_carte, statut='terminee', bloc=index)`, puis `UPDATE CARTE SET owner=author` |
 | 9 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(pseudo=author, id_carte, statut='terminee', bloc=index)` |
-
-## 6. Arrêt propre du serveur
-
-Le cahier des charges (§6, action minimale n°10 et cas d'utilisation 27) exige « un moyen d'arrêter le serveur et de libérer les ressources utilisées ». La démonstration de la Phase 4 en dépend (« arrêt du serveur », puis « redémarrage à chaud » et restauration du contexte). Cette section décrit le déclencheur de l'arrêt et la séquence de libération des ressources.
-
-```mermaid
-sequenceDiagram
-    participant Admin as Administrateur
-    participant Main as Thread principal<br>(boucle accept)
-    participant Clients as Threads clients
-    participant Timer as Thread timer battles
-    participant BDD as PostgreSQL
-
-    Admin->>Main: SIGINT / SIGTERM ou commande "stop"
-    Main->>Main: drapeau shutdown_requested = 1
-    Main->>Main: fermeture de la socket d'écoute
-    Main->>Clients: message SERVER_SHUTDOWN
-    Clients-->>Main: fin de la requête en cours puis pthread_exit
-    Main->>Timer: arrêt demandé, pthread_join
-    Main->>BDD: fin des écritures en attente, PQfinish
-    Main->>Main: libération blockchain, mutex, sockets
-    Main-->>Admin: code de sortie 0
-```
-
-### 6.1 Déclenchement
-
-L'arrêt peut être demandé de deux façons, qui aboutissent au même traitement :
-
-* **Signal système :** le serveur intercepte `SIGINT` (Ctrl+C) et `SIGTERM` avec `sigaction()`. Le gestionnaire de signal se limite à positionner un drapeau global `volatile sig_atomic_t shutdown_requested`, car seules des opérations très restreintes sont autorisées dans un gestionnaire de signal (pas de `free`, de `printf` ni d'appel à libpq).
-* **Commande d'administration :** un thread dédié lit l'entrée standard du serveur. La commande `stop` positionne le même drapeau. Elle est accessible uniquement depuis la console du serveur, jamais par les sockets clients : aucun client ne peut donc arrêter la plateforme.
-
-La boucle `accept()` du thread principal utilise un délai d'attente (`select()` ou `poll()` avec timeout d'une seconde) afin de tester régulièrement le drapeau au lieu de rester bloquée indéfiniment.
-
-### 6.2 Séquence de libération des ressources
-
-Une fois le drapeau levé, le thread principal exécute les étapes suivantes, dans cet ordre :
-
-1. **Arrêt des nouvelles connexions :** fermeture de la socket d'écoute (`close()`), ce qui libère le port 8000.
-2. **Prévenir les clients :** envoi du message `SERVER_SHUTDOWN` à chaque client connecté (voir `docs/socket.md`), pour que l'interface JavaFX affiche l'arrêt au lieu d'une erreur de connexion.
-3. **Terminer les threads clients :** chaque thread termine la requête en cours (y compris un minage déjà lancé, pour ne pas perdre une action validée), refuse les nouvelles requêtes, ferme sa socket puis se termine. Le thread principal attend leur fin avec `pthread_join()`.
-4. **Arrêter le thread timer des battles :** les battles encore ouvertes ne sont pas résolues de force. Leur bloc `LANCER_BATTLE` est déjà dans la blockchain et leur statut `en_cours` est restauré au redémarrage.
-5. **Finaliser la base de données :** les blocs en attente d'écriture sont enregistrés, la connexion est fermée avec `PQfinish()`.
-6. **Libérer la mémoire :** parcours de la liste chaînée de la blockchain pour libérer chaque `Bloc`, puis de la table des clients connectés, et destruction des mutex (`pthread_mutex_destroy`).
-7. **Sortie du processus** avec le code `0`.
-
-### 6.3 Garanties
-
-> Toute action acceptée avant l'arrêt a été inscrite dans un bloc, puis sauvegardée en base (cas d'utilisation 25). L'arrêt n'introduit donc aucune perte de données : le redémarrage à chaud recharge la blockchain depuis PostgreSQL et reconstruit le contexte (cas d'utilisation 2 et 22). Une vérification de la mémoire avec `valgrind --leak-check=full` après un arrêt permet de contrôler l'absence de fuite.
-
-## 7. Arborescence (des changements pourront être effectués selon l'évolution du projet)
-
-    SAE301/
-    ├── README.md                          # vue d'ensemble + sommaire renvoyant vers docs/
-    │
-    ├── docs/
-    │   ├── architecture.md                # archi serveur, archi client, schéma BDD, blockchain
-    │   ├── client.md                      # modèle client JavaFX (MVC)
-    │   ├── socket.md                      # protocole applicatif, format des messages, erreurs (§5.4)
-    │   ├── roles.md                       # répartition des rôles (ajouté)
-    │   ├── regles-metier.md               # règles métier, points ouverts du §13 (ajouté)
-    │   ├── diagrammes-sequence.md         # diagrammes de séquence (encore manquant — à faire)
-    │   └── Charte_Graphique/
-    │       └── ...                        # images, maquettes, palette de couleurs
-    │
-    ├── server/                            # (phase 2 - code C, vide pour l'instant)
-    │   ├── src/
-    │   │   ├── main.c
-    │   │   ├── network/                   # sockets, gestion multitâche
-    │   │   ├── blockchain/                # bloc, chaînage, SHA-256, preuve de travail
-    │   │   ├── db/                        # interface PostgreSQL (libpq)
-    │   │   └── business/                  # logique métier (cartes, battles, légitimations...)
-    │   ├── include/
-    │   ├── tests/
-    │   └── Makefile
-    │
-    ├── client/                            # (phase 2 - code Java/JavaFX, vide pour l'instant)
-    │   ├── src/
-    │   │   ├── main/
-    │   │   │   ├── java/
-    │   │   │   │   ├── model/             # classes du domaine (Carte, Utilisateur, Battle...)
-    │   │   │   │   ├── controller/        # contrôleurs JavaFX
-    │   │   │   │   ├── view/              # FXML
-    │   │   │   │   └── network/           # NetworkClient (sockets)
-    │   │   │   └── resources/
-    │   │   │       └── fxml/
-    │   │   └── test/
-    │   └── pom.xml (ou build.gradle)
-    │
-    └── db/
-        └── schema.sql                     # script de création des tables PostgreSQL
