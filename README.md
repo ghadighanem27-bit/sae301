@@ -1,4 +1,3 @@
-
 # Plateforme de recommandations : SAÉ BUT2 S3
 
 Projet de SAÉ réalisé dans le cadre du semestre 3 du BUT Informatique (IUT Nice Côte d'Azur, année 2026-2027).
@@ -7,7 +6,7 @@ Projet de SAÉ réalisé dans le cadre du semestre 3 du BUT Informatique (IUT Ni
 
 La plateforme permet à des utilisateurs de créer, recommander et confronter des cartes représentant des villes. Toutes les actions validées par le serveur sont enregistrées dans une blockchain privée simplifiée (SHA-256, preuve de travail), elle-même sauvegardée dans une base PostgreSQL pour permettre la restauration du contexte au redémarrage.
 
-Le serveur fait autorité sur l'état de la plateforme. Les clients (interface JavaFX ou clients automatiques de type bot) ne font que demander des actions et afficher les résultats.
+Le serveur fait autorité sur l'état de la plateforme. Les clients JavaFX ne font que demander des actions et afficher les résultats ; ils n'accèdent jamais directement à la base de données. Le groupe n'a pas retenu de client automatique (bot).
 
 ## Équipe
 
@@ -27,11 +26,12 @@ Le détail des responsabilités et les modalités de collaboration sont dans [`d
 
 | Composant | Technologie |
 |---|---|
-| Serveur | C (sockets, multitâche) |
+| Serveur | C sous Linux Debian, multi-thread (threads POSIX, un thread par client) |
 | Client | Java / JavaFX (MVC) |
-| Communication | Sockets TCP (port 8000, 100 utilisateurs maximum) |
-| Blockchain | SHA-256, preuve de travail (difficulté 4) |
-| Persistance | PostgreSQL |
+| Communication | Sockets TCP (port 8000, 100 utilisateurs connectés au maximum) |
+| Blockchain | SHA-256 (OpenSSL), preuve de travail (difficulté 4) |
+| Persistance | PostgreSQL, accédé uniquement par le serveur (libpq) |
+| Tests | `assert` en C, JUnit en Java |
 | Hébergement | VM Azure |
 | Gestion de versions | Git (GitLab) |
 
@@ -40,47 +40,47 @@ Le détail des responsabilités et les modalités de collaboration sont dans [`d
 Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs) :
 
 - [Rôles](./docs/roles.md) : répartition des rôles et organisation de l'équipe
-- [Architecture](./docs/architecture.md) : architecture du système, structures de données, schéma de la base de données, format des blocs
+- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, structures de données, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration et arrêt
 - [Client](./docs/client.md) : architecture du client Java/JavaFX
-- [Règles métier](./docs/regles-metier.md) : règles métier retenues (cartes, battles, légitimation, revendication, authentification, blockchain)
+- [Socket](./docs/socket.md) : protocole de communication et gestion des erreurs
+- [Règles métier](./docs/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
+- [Cas d'utilisation](./docs/cas_dutilisation.md) : décisions du groupe sur les cas d'utilisation
 - [Diagramme de séquence](./docs/diagramme_sequence.md) : traitement d'une requête via sockets
-- [Socket](./docs/socket.md) : protocole de communication
+- [Présentation](./docs/presentation.md) : support de présentation
 - [Charte graphique](./docs/Charte_Graphique/Charte_Graphique_Villes.pdf) : identité visuelle et icônes
 
-## Arborescence
+## Arborescence actuelle
 
     SAE301/
-    ├─ [README.md](http://_vscodecontentref_/0)
-    ├─ .git/
-    │
-    ├─ docs/
-    │  ├─ [architecture.md](http://_vscodecontentref_/1)
-    │  ├─ [client.md](http://_vscodecontentref_/2)
-    │  ├─ [diagramme_sequence.md](http://_vscodecontentref_/3)
-    │  ├─ [socket.md](http://_vscodecontentref_/4)
-    │  ├─ [roles.md](http://_vscodecontentref_/5)
-    │  ├─ [cas_dutilisation.md](http://_vscodecontentref_/6)
-    │  ├─ presentation.md
-    │  ├─ regles-metier.md
-    │  │
-    │  ├─ Charte_Graphique/
-    │  │  ├─ Charte_Graphique_Villes.pdf
-    │  │  └─ icones/
-    │  │     └─ ...
-    │  │
-    │  └─ image_Client/
-    │     ├─ DiagrammeJava.png
-    │     └─ DiagrammeJavaFX.png
-    │
-    └─ (aucun dossier serveur / client / database / src présent pour le moment)
+    ├── README.md
+    └── docs/
+        ├── architecture.md
+        ├── cas_dutilisation.md
+        ├── client.md
+        ├── diagramme_sequence.md
+        ├── presentation.md
+        ├── regles-metier.md
+        ├── roles.md
+        ├── socket.md
+        └── Charte_Graphique/
+            ├── Charte_Graphique_Villes.pdf
+            └── icones/
+                ├── battle.png
+                ├── chaine.png
+                ├── filtre.png
+                └── pouce.png
+
+Les dossiers `server/`, `client/` et `db/` seront ajoutés en phase 2. L'arborescence cible est décrite dans [`docs/architecture.md`](./docs/architecture.md), section 8.
+
+## Compilation et lancement
+
+Les instructions de compilation, de lancement du serveur et des clients, et d'exécution des tests seront ajoutées en phase 2, avec le code.
 
 ## Avancement
 
 | Phase | Livrable | Échéance | Statut |
 |---|---|---|---|
-| Phase 1 | Spécification technique | 10/10/2026 | Terminée |
-| Phase 2 | Codage et tests | 18/12/2026 | En cours |
-| Phase 3 | Qualité | 15/01/2027 | En cours |
-| Phase 4 | Présentation et démonstration | 19/01/2027 | En cours |
-
-
+| Phase 1 | Spécification technique (tag `phase1`) | 10/10/2026 | En cours |
+| Phase 2 | Codage et tests (tag `phase2`) | 18/12/2026 | À venir |
+| Phase 3 | Qualité (tag `phase3`) | 15/01/2027 | À venir |
+| Phase 4 | Présentation et démonstration (tag `phase4`) | 21/01/2027 | À venir |
