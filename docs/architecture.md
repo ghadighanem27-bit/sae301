@@ -517,4 +517,4 @@ Deux messages ne suivent pas le schéma requête puis réponse : `ERROR|<code>|<
     │
     └── db/
         └── schema.sql                     # script de création des tables PostgreSQL
->>>>>>> 9cd3399af49ca1484d6589659c8daa8dea218011
+
