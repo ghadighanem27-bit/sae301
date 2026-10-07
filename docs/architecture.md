@@ -381,9 +381,9 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 | 6 | `RESULTAT_BATTLE` | `NULL` (timer serveur) | `{id_battle, votes_a, votes_b, gagnant}` (gagnant = id_carte ou `null` si égalité) | `UPDATE BATTLE SET statut='terminee', gagnant=..., bloc_resultat=index` ; si gagnant non null, la carte perdante passe au statut `archivee` |
 | 7 | `LEGITIMATION` | demandeur | `{id_carte}` | `INSERT LEGITIMATION(pseudo=author, id_carte, statut='terminee', bloc=index)` (acceptation automatique, un seul bloc suffit) |
 | 8 | `REVENDICATION` | revendiquant (doit être légitimé) | `{id_carte}` | `INSERT REVENDICATION(pseudo=author, id_carte, statut='terminee', bloc=index)`, puis `UPDATE CARTE SET owner=author` |
-<<<<<<< HEAD
+
 | 9 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(pseudo=author, id_carte, statut='terminee', bloc=index)` |
-=======
+
 | 9 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(pseudo=author, id_carte, statut='terminee', bloc=index)` |
 
 ### 5.3 Calcul du hash et représentation des champs
