@@ -24,7 +24,7 @@ L'architecture s'articule autour des composants suivants :
 
 * **Serveur Central C (VM Azure) :** Processus principal hébergé sur une Machine Virtuelle sous Linux Debian dans le cloud Azure. Développé en C, ce serveur multi-thread traite les requêtes de multiples clients en parallèle, sans que les temps de traitement ou les calculs cryptographiques ne bloquent la boucle principale (section 2.2). Il fait autorité sur la logique métier : il valide les actions, calcule la preuve de travail, conserve en RAM la blockchain privée (hashage SHA-256) et l'état courant de la plateforme qui en est déduit.
 
-* **Base de données PostgreSQL :** Assure la persistance des données et la restauration du contexte au redémarrage. Le serveur C s'y connecte via la bibliothèque libpq sur le port standard 5432. Elle contient deux niveaux de données : la table `blockchain`, qui conserve les blocs validés et reste la référence (traçabilité de l'historique, sauvegarde du contexte), et des tables d'état courant (utilisateurs, cartes, recommandations, battles, votes, légitimations, revendications, authentifications) dérivées de la blockchain. S'y ajoute la table `compte` (mots de passe hachés), volontairement tenue hors de la blockchain. Les tables d'état courant sont mises à jour dans la même transaction que l'écriture du bloc et peuvent être reconstruites à partir de la blockchain (voir section 4, « Cohérence entre la blockchain et l'état courant »).
+* **Base de données PostgreSQL :** Assure la persistance des données et la restauration du contexte au redémarrage. Le serveur C s'y connecte via la bibliothèque libpq sur le port standard 5432. Elle contient deux niveaux de données : la table `blockchain`, qui conserve les blocs validés et reste la référence (traçabilité de l'historique, sauvegarde du contexte), et des tables d'état courant (utilisateurs, cartes, recommandations, battles, votes, légitimations, revendications, authentifications) dérivées de la blockchain. S'y ajoute la table `compte` (mots de passe hachés), volontairement tenue hors de la blockchain. Les tables d'état courant sont mises à jour dans la même transaction que l'écriture du bloc et peuvent être reconstruites à partir de la blockchain.
 
 * **pgAdmin 4 (Outil d'Administration) :** Interface web de gestion du SGBD, déployée en parallèle dans un conteneur Docker sur la même VM. Cet outil est réservé à l'équipe de développement pour administrer PostgreSQL, vérifier les tables et simuler une modification frauduleuse de données lors de la démonstration de la Phase 4.
 
@@ -42,17 +42,19 @@ L'architecture s'articule autour des composants suivants :
 
 ```mermaid
 graph TD
-    Client([Client JavaFX]) <-->|Socket TCP| Reseau[Module Réseau<br>Écoute & Réception]
+    Client([Client JavaFX]) <-->|Socket TCP| Reseau[Module Réseau<br>Écoute, réception & envoi]
 
-    Reseau <-->|Données brutes / Réponses| Parser[Module Protocole<br>Décodage / Encodage des requêtes]
+    Reseau <-->|Données brutes / Réponses| Parser[Module Parser<br>Décodage / Encodage du protocole]
 
-    Parser <-->|Commandes prêtes / Résultat| Metier[Module Contrôleur<br>Vérification des règles & Logique]
-    Timer[Thread timer<br>des battles] -->|Clôture des battles échues| Metier
+    Parser <-->|Commandes prêtes / Résultats et messages poussés| Metier[Module Contrôleur<br>Vérification des règles & Logique]
+    Timer[Thread timer<br>des battles] -->|Clôture et relance des battles échues| Metier
+    Console[Thread console<br>stop, verify, rebuild] -->|Commandes d'administration| Metier
 
     Metier -->|Lecture pour validation| Etat[(Module État<br>état courant en RAM)]
-    Metier -->|1. Minage| Blockchain[(Module Blockchain<br>chaîne en RAM, SHA-256, PoW)]
-    Metier -->|2. Transaction unique :<br>bloc + état dérivé| Persistance[(Module BDD<br>Interface libpq / SQL)]
-    Metier -->|3. Chaînage du bloc<br>et application à l'état| Etat
+    Metier -->|1. Minage| Blockchain[(Module Blockchain<br>chaîne en RAM, SHA-256, PoW, vérification)]
+    Metier -->|2. Transaction unique :<br>bloc + état dérivé| Persistance[(Module Persistance<br>Interface libpq / SQL)]
+    Metier -->|3a. Ajout du bloc à la chaîne| Blockchain
+    Metier -->|3b. Application du bloc à l'état| Etat
 
     Persistance <-->|Port 5432| DB[(PostgreSQL)]
 ```
@@ -61,25 +63,29 @@ Le flux de traitement de l'application s'organise selon des modules à responsab
 
 * **Client JavaFX & Communication :** L'interface graphique permet aux utilisateurs d'interagir avec les cartes des villes (ex. création d'une carte "Paris", recommandation de "Lyon", ou vote lors d'une battle). Elle communique avec le serveur via un Socket TCP.
 
-* **Module Réseau (Écoute & Réception) :** Premier niveau du serveur, il gère la socket d'écoute, accepte les connexions entrantes dans la limite fixée (section 2.2), reçoit les données brutes et expédie les réponses et les messages poussés.
+* **Module Réseau (Écoute, réception & envoi) :** Premier niveau du serveur, il gère la socket d'écoute, accepte les connexions entrantes dans la limite fixée (section 2.2), reçoit les données brutes et expédie les réponses et les messages poussés.
 
-* **Module Protocole (Décodage / Encodage) :** Il traduit les flux bruts en commandes exploitables par l'application, et s'occupe du formatage inverse pour les réponses destinées au client, y compris les refus (section 7.3).
+* **Module Parser (Décodage / Encodage) :** Il traduit les flux bruts en commandes exploitables par l'application, et s'occupe du formatage inverse pour les réponses destinées au client, y compris les refus.
 
-* **Module Contrôleur (Logique Métier) :** Véritable cœur décisionnel du système, il réceptionne les commandes, valide systématiquement les opérations (règles métier, autorisations) à partir de l'état en RAM et orchestre l'inscription des actions validées. Il ne contient ni appel socket ni requête SQL.
+* **Module Contrôleur (Logique Métier) :** Véritable cœur décisionnel du système, il réceptionne les commandes des clients, ainsi que les ordres du thread timer (clôture et relance des battles échues) et du thread console (`stop`, `verify`, `rebuild`). Il valide systématiquement les opérations (règles métier, autorisations) à partir de l'état en RAM et orchestre l'inscription des actions validées. Il ne contient ni appel socket ni requête SQL.
 
-* **Module Blockchain (RAM) :** Gère la construction des blocs, le minage, le chaînage et la vérification de cohérence (section 5.4) de la chaîne privée en mémoire vive. Ses fonctions sont pures (elles ne font ni réseau ni SQL), ce qui les rend testables isolément.
+* **Module Blockchain (RAM) :** Gère la construction des blocs, le minage, le chaînage et la vérification de cohérence (section 4.3) de la chaîne privée en mémoire vive. Ses fonctions sont pures (elles ne font ni réseau ni SQL), ce qui les rend testables isolément.
 
-* **Module État (RAM) :** Contient l'état courant de la plateforme sous forme de structures C (section 3) : utilisateurs, cartes, recommandations, battles, votes, légitimations, revendications, authentifications. Il est reconstruit au démarrage en rejouant la blockchain bloc par bloc, puis mis à jour à chaque bloc ajouté, avec les règles de la section 5.2.
+* **Module État (RAM) :** Contient l'état courant de la plateforme sous forme de structures C : utilisateurs (pseudo, hash et sel du mot de passe, indicateur de connexion), cartes, recommandations, battles, votes, légitimations, revendications, authentifications. Il est reconstruit au démarrage en rejouant la blockchain bloc par bloc, puis mis à jour à chaque bloc ajouté, avec les règles de la section 4.2. Les légitimations, revendications et authentifications y sont conservées : elles sont nécessaires à la reconstitution du contexte d'un utilisateur (UC06), à la restauration (UC18) et à l'affichage des cartes authentifiées et revendiquées (UC10). La valeur d'une carte est son nombre de recommandations actives ; la valeur d'un utilisateur n'est pas stockée : le serveur la calcule à la demande, comme la somme des valeurs des cartes qu'il possède (UC10).
 
-* **Module Persistance (BDD) :** Seul module qui connaît SQL et libpq. Il charge la chaîne au démarrage, et enregistre chaque bloc avec ses effets sur les tables d'état dans une transaction unique.
+* **Module Persistance :** Seul module qui connaît SQL et libpq. Il charge la chaîne et les comptes (table `compte`) au démarrage, enregistre chaque bloc avec ses effets sur les tables d'état dans une transaction unique, lit les tables dérivées pour les comparer à l'état rejoué et les reconstruit au besoin (section 5.1). Les comptes ne font pas partie de la blockchain : ils ne sont pas reconstructibles depuis la chaîne, et sans base de données ils n'existent en RAM que pour la durée du processus.
 
 **Ordre des écritures pour une action validée**
 
-> Le Contrôleur n'écrit jamais séparément dans la blockchain et dans la base. Pour chaque action validée, l'ordre est fixe : (1) construction et minage du bloc à la suite du dernier bloc de la chaîne en RAM ; (2) appel unique au Module Persistance, qui exécute `BEGIN`, l'insertion du bloc, les mises à jour des tables d'état décrites en section 5.2, puis `COMMIT` ; (3) ajout du bloc à la liste chaînée en RAM et application du même bloc à l'état en RAM ; (4) réponse au client, puis diffusion des messages poussés. Le comportement en cas d'échec de la base est décrit en section 6.2.
+> Le Contrôleur n'écrit jamais séparément dans la blockchain et dans la base. Pour chaque action validée, l'ordre est fixe : (1) construction et minage du bloc à la suite du dernier bloc de la chaîne en RAM ; (2) appel unique au Module Persistance, qui exécute `BEGIN`, l'insertion du bloc, les mises à jour des tables d'état décrites en section 4.2, puis `COMMIT` ; (3) ajout du bloc à la liste chaînée en RAM (Module Blockchain) et application du même bloc à l'état en RAM (Module État) ; (4) après relâchement de `chain_mutex` (section 2.2), réponse au client, puis diffusion des messages poussés.
+
+**Échec de la base de données**
+
+> Deux situations sont distinguées. Si la base est inaccessible ou illisible au démarrage, le serveur fonctionne en mode sans persistance pour toute la durée du processus : l'étape (2) est omise et aucune écriture en base n'est tentée, même si la base redevient disponible. Sinon, la base contiendrait une chaîne incomplète et `chain_verify` signalerait `INDEX_DISCONTINU` au redémarrage suivant. Si la base était disponible au démarrage et qu'une transaction échoue en fonctionnement, l'action est refusée par `ERROR|500|Erreur de sauvegarde`, le bloc miné est abandonné et ni la chaîne ni l'état en RAM ne sont modifiés : le prochain bloc reprendra le même `id_bloc`. La chaîne en RAM et celle de la base restent ainsi identiques.
 
 **Pourquoi un état courant en RAM**
 
-> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner même lorsque PostgreSQL est indisponible (UC02 et UC17). Il correspond aussi directement à la restauration demandée par le sujet (UC06 et UC18) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 5.4).
+> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner en mode sans persistance lorsque PostgreSQL est indisponible au démarrage (UC02 et UC17). Il correspond aussi directement à la restauration demandée par le sujet (UC06 et UC18) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 4.3).
 
 **La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
 
@@ -98,11 +104,9 @@ Le serveur est **multi-thread** (threads POSIX, `pthread`), et non multi-process
 | Thread | Nombre | Rôle |
 |---|---|---|
 | Principal | 1 | Boucle `accept()` avec `poll()` (délai d'une seconde pour tester le drapeau d'arrêt), contrôle du nombre de clients, création d'un thread par client accepté. |
-| Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 6.3), `verify` et `rebuild` (section 5.4). |
+| Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 5.2), `verify` et `rebuild` (section 4.3). |
 | Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : la carte qui a le plus de votes gagne ; en cas d'égalité avec au moins un vote, la battle est relancée pour une nouvelle période de 60 secondes ; après 5 égalités consécutives, un tirage au sort désigne la gagnante ; sans aucun vote, la battle est annulée. Chaque issue produit un bloc. |
 | Client | 1 par client connecté | Lit les requêtes de son client, les fait traiter, envoie les réponses. |
-
-Avec N clients connectés, le serveur compte donc **N + 3 threads**. Lors de la démonstration, ce nombre se vérifie avec `ps -T -p <pid>` ou `ls /proc/<pid>/task | wc -l`.
 
 **Nombre maximal de clients**
 
@@ -131,146 +135,7 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
 
 > Le thread du client détecte la déconnexion, volontaire ou due à une coupure réseau (lecture qui renvoie 0 ou une erreur). Il libère alors la socket et les ressources associées : l'entrée de la table des clients est retirée sous `clients_mutex`, ce qui libère une place (UC05), l'utilisateur est marqué comme déconnecté (`connecte = 0`) et un message poussé `USER` en informe les autres clients. Toutes les actions acceptées avant la déconnexion sont déjà inscrites dans la blockchain et sauvegardées en base si elle est disponible. **Règle d'absence :** une action qui nécessite l'intervention d'un utilisateur déconnecté est refusée par `ERROR|410|Utilisateur indisponible` ; les votes déjà émis par cet utilisateur restent valables et une battle en cours continue normalement, le timer ne dépendant d'aucun client.
 
-## 3. Organisation des structures de données en mémoire (RAM)
-
-```mermaid
-    classDiagram
-        class Bloc {
-            +int index
-            +int64_t timestamp
-            +char data[1024]
-            +char prev_hash[65]
-            +int64_t nonce
-            +char hash[65]
-            +Bloc* suivant
-        }
-
-        class Blockchain {
-            +Bloc* premier_bloc
-            +Bloc* dernier_bloc
-            +int taille
-            +int difficulte
-        }
-
-        class EtatPlateforme {
-            +Utilisateur* utilisateurs
-            +Carte* cartes
-            +Recommandation* recommandations
-            +Battle* battles
-            +Vote* votes
-            +Legitimation* legitimations
-            +Revendication* revendications
-            +Authentification* authentifications
-            +pthread_rwlock_t state_lock
-        }
-
-        class Utilisateur {
-            +char pseudo[33]
-            +int connecte
-        }
-
-        class Carte {
-            +int id_carte
-            +char ville[61]
-            +char pays[61]
-            +char description[301]
-            +char image_url[201]
-            +char createur[33]
-            +char proprietaire[33]
-            +StatutCarte statut
-            +int nb_recommandations
-            +int authentifiee
-        }
-
-        class Recommandation {
-            +char pseudo[33]
-            +int id_carte
-            +int active
-        }
-
-        class Battle {
-            +int id_battle
-            +int carte_a
-            +int carte_b
-            +char createur[33]
-            +int votes_a
-            +int votes_b
-            +int64_t fin_prevue
-            +StatutBattle statut
-            +int gagnant
-            +int nb_egalites
-        }
-
-        class Vote {
-            +int id_battle
-            +char pseudo[33]
-            +int id_carte
-        }
-
-        class Legitimation {
-            +char pseudo[33]
-            +int id_carte
-        }
-
-        class Revendication {
-            +int id_carte
-            +char pseudo[33]
-            +char ancien_owner[33]
-        }
-
-        class Authentification {
-            +int id_carte
-            +char pseudo[33]
-            +int valide
-        }
-
-        class ClientConnecte {
-            +int socket
-            +pthread_t thread
-            +char pseudo[33]
-            +pthread_mutex_t send_mutex
-        }
-
-        Blockchain "1" --> "1" Bloc : pointe vers
-        Bloc "1" --> "0..1" Bloc : pointeur suivant
-        EtatPlateforme "1" *-- "0..*" Utilisateur
-        EtatPlateforme "1" *-- "0..*" Carte
-        EtatPlateforme "1" *-- "0..*" Recommandation
-        EtatPlateforme "1" *-- "0..*" Battle
-        EtatPlateforme "1" *-- "0..*" Vote
-        EtatPlateforme "1" *-- "0..*" Legitimation
-        EtatPlateforme "1" *-- "0..*" Revendication
-        EtatPlateforme "1" *-- "0..*" Authentification
-```
-
-* **Structure Bloc :** Représente une action validée unique, conformément au cahier des charges (une action = un bloc). Elle regroupe son identifiant (`index`), son horodatage en millisecondes depuis l'epoch (`timestamp`), la charge utile décrivant l'action, auteur compris (`data`, section 5.2), l'empreinte du bloc précédent (`prev_hash`), la preuve de travail (`nonce`), son empreinte propre (`hash`) et un pointeur vers le bloc suivant. Le pointeur `suivant` n'entre pas dans le calcul du hash.
-* **Structure Blockchain :** Gestionnaire en RAM qui conserve les pointeurs vers la tête (`premier_bloc`, le bloc genesis) et la queue (`dernier_bloc`) de la liste chaînée, la taille totale de la chaîne et la difficulté de la preuve de travail. La difficulté vaut `4` (constante `DIFFICULTE`), valeur retenue par le groupe dans la fourchette de 3 ou 4 zéros indiquée par le sujet.
-* **Structure EtatPlateforme :** Variable globale unique contenant l'état courant, sous forme de tableaux dynamiques (`realloc`) de structures. Les légitimations, revendications et authentifications y sont conservées elles aussi : elles sont nécessaires à la reconstitution du contexte d'un utilisateur (UC06), à la restauration (UC18) et à l'affichage des cartes authentifiées et revendiquées (UC10). La validation s'appuie sur `Carte.proprietaire` et `Carte.authentifiee`.
-* **Structure Utilisateur :** pseudo et indicateur `connecte`, mis à jour à la connexion et à la déconnexion (UC17). Il n'y a ni mot de passe ni compte : le pseudo saisi à la connexion identifie l'utilisateur (UC05).
-* **Structure Battle :** deux cartes distinctes (`carte_a`, `carte_b`), les scores, `fin_prevue` (60 secondes après le lancement, ou après chaque relance), `nb_egalites` (égalités consécutives, le tirage au sort intervient à la cinquième) et un statut `en_cours`, `terminee` ou `annulee`. `gagnant` n'est renseigné qu'à la fin (UC11 à UC13).
-* **Structure ClientConnecte :** Entrée de la table des clients connectés (au plus `MAX_CLIENTS`), protégée par `clients_mutex`. Le pseudo est renseigné après un `LOGIN` accepté.
-
-**Valeurs des cartes et des utilisateurs**
-
-> La valeur d'une carte est son nombre de recommandations actives (`Carte.nb_recommandations`). La valeur d'un utilisateur n'est pas stockée : le serveur la calcule à la demande, comme la somme des valeurs des cartes qu'il possède plus les recommandations reçues (UC10).
-
-**Structure de contrôle en O(1)**
-
-> L'encapsulation de la chaîne dans une structure Blockchain dotée d'un pointeur `dernier_bloc` a été conçue pour permettre des insertions en complexité temporelle O(1). Cela évite au système de devoir reparcourir l'historique complet à chaque ajout de bloc.
-
-**Une action, un bloc**
-
-> Conformément au cahier des charges, chaque bloc représente une unique action validée par le serveur (création de carte, recommandation, vote, etc.), et non un lot de transactions. Ce choix simplifie la structure et fait correspondre directement chaque ligne de la table `blockchain` en base à un bloc en mémoire, sans logique d'agrégation supplémentaire.
-
-**Sécurité et prévisibilité mémoire**
-
-> Le typage statique des tableaux de caractères (`char hash[65]`, `char pseudo[33]`, `char data[1024]`) a été choisi pour aligner la mémoire sur la taille exacte d'une empreinte SHA-256 (64 caractères hexadécimaux + terminateur nul), pour borner la taille du pseudo (32 octets maximum, non vide) et pour borner le volume des données embarquées. Cette approche prévient la fragmentation mémoire en C et rend le poids des paquets réseau parfaitement prévisible.
-
-**Dimensionnement du champ `data`**
-
-> La taille de 1024 octets découle de limites explicites sur les champs saisis par les clients, exprimées en octets UTF-8 et vérifiées par le Parser avant tout traitement : pseudo 32, `ville` 60, `pays` 60, `description` 300 et `image_url` 200 octets. Le bloc le plus volumineux est `CREATE_CARTE` : ses champs occupent au plus 652 octets (auteur compris) et sa structure JSON (clés, accolades, guillemets, identifiant) environ 125 octets, soit au plus 775 octets dans le cas nominal. Il reste une marge d'environ 250 octets pour l'échappement JSON. Les caractères de contrôle sont refusés ; seuls `"` et `\` sont échappés (2 octets au lieu de 1) et les caractères non ASCII sont conservés tels quels, sans échappement `\uXXXX`. Dans le pire cas théorique (champs composés uniquement de guillemets), le JSON dépasserait 1024 octets : le serveur sérialise donc `data`, contrôle sa longueur avant de miner le bloc et refuse la demande si elle ne tient pas (erreur 400, « Champ trop long »). Les autres actions (recommandation, vote, etc.) ne transportent que l'auteur et des identifiants et restent très en deçà de cette limite.
-
-## 4. Modèle de la base de données
+## 3. Modèle de la base de données
 
 ```mermaid
 erDiagram
@@ -336,13 +201,13 @@ erDiagram
         int id_carte PK, FK
         string pseudo FK
         int bloc FK
+        int bloc_fin FK
     }
 
     RECOMMANDATION {
         int bloc_creation PK, FK
         string pseudo PK, FK
         int id_carte PK, FK
-        origine_reco origine
         int bloc_fin FK
     }
 
@@ -384,6 +249,7 @@ erDiagram
     UTILISATEUR ||--o{ AUTHENTIFICATION : "effectue"
     CARTE ||--o| AUTHENTIFICATION : "concerne"
     BLOCKCHAIN ||--o{ AUTHENTIFICATION : "validee au (bloc)"
+    BLOCKCHAIN |o--o{ AUTHENTIFICATION : "prend fin au (bloc_fin)"
 
     %% Relations RECOMMANDATION
     UTILISATEUR ||--o{ RECOMMANDATION : "recommande"
@@ -446,14 +312,15 @@ erDiagram
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 
-**AUTHENTIFICATION** (<u>#id_carte</u>, #pseudo, #bloc)
+**AUTHENTIFICATION** (<u>#id_carte</u>, #pseudo, #bloc, #bloc_fin)
 - `#id_carte` référence `CARTE.id_carte`
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#bloc` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
+- `#bloc_fin` référence `BLOCKCHAIN.id_bloc` (nullable : `NULL` = authentification valide ; renseigné quand la carte perd une battle)
 
 **RECOMMANDATION** (<u>#bloc_creation, #pseudo, #id_carte</u>, #bloc_fin)
 - `#bloc_creation` référence `BLOCKCHAIN.id_bloc`
-- `#bloc_fin` référence `BLOCKCHAIN.id_bloc`
+- `#bloc_fin` référence `BLOCKCHAIN.id_bloc` (nullable : `NULL` = recommandation active)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
 
@@ -470,30 +337,28 @@ erDiagram
 - `ARCHIVEE` : carte ayant perdu une battle ; elle perd ses recommandations actives et ne peut plus être recommandée, engagée en battle, légitimée ni revendiquée ; son historique reste dans la blockchain
 
 **statut_battle** : état d'une battle
-- `EN_COURS` : vote ouvert pendant le timer de 5 minutes (valeur au lancement)
+- `EN_COURS` : vote ouvert pendant 60 secondes (valeur au lancement)
 - `EGALITE` : timer écoulé avec autant de votes pour chaque carte ; la battle est close sans gagnant et une nouvelle ligne `BATTLE` est créée pour la relance
 - `TERMINEE` : un gagnant est désigné (`gagnant` renseigné et `bloc_resultat` renseigné)
 
-## 5. Structure de la blockchain : format des blocs et du champ `data`
+## 4. Structure de la blockchain : format des blocs et du champ `data`
 
-### 5.1 Enveloppe d'un bloc
+### 4.1 Enveloppe d'un bloc
 
 ```
 BLOCK = {
-  index       // position dans la chaîne (0 = genesis)
-  timestamp   // horodatage à la création du bloc, en ms depuis l'epoch
-  data        // voir 5.2 ci-dessous, contient l'auteur de l'action
+  id_bloc     // position dans la chaîne (0 = genesis), attribuée par le serveur avant le minage
+  horodatage  // création du bloc
+  data        // voir 4.2
   prev_hash   // hash du bloc précédent, "0"*64 pour le genesis
   nonce
-  hash        // SHA-256, voir 5.3
+  hash        // SHA-256 de (id_bloc, horodatage, data, prev_hash, nonce)
 }
 ```
 
-Cette structure logique correspond directement à la structure C `Bloc` décrite en section 3 (`char data[1024]` contenant la sérialisation JSON du champ `data` ci-dessous) et à la table `blockchain` de la section 4.
+### 4.2 Format du champ `data`
 
-### 5.2 Format du champ `data`
-
-Chaque bloc encode une action unique sous une forme homogène, quelle que soit sa nature :
+Chaque bloc encode une action unique sous une forme homogène :
 
 ```json
 {
@@ -503,260 +368,59 @@ Chaque bloc encode une action unique sous une forme homogène, quelle que soit s
 }
 ```
 
-`author` vaut `null` pour les blocs produits par le serveur lui-même (genesis et résultats de battle émis par le timer). Le serveur sérialise toujours les clés dans cet ordre, sans espace superflu.
+`author` vaut `null` pour les blocs produits par le serveur lui-même (genesis, résultat et relance de battle émis par le timer).
 
 | # | fonction | author | contenu | effet sur la BDD (et sur l'état en RAM) |
 |---|---|---|---|---|
 | 0 | `GENESIS` | `null` | `{}` | rien |
-| 1 | `INSCRIPTION` | nouvel utilisateur | `{}` | `INSERT UTILISATEUR(pseudo=author, bloc_inscription=index)`. En fonctionnement normal, la ligne `COMPTE` est écrite dans la même transaction ; elle n'est jamais rejouée lors d'une reconstruction |
-| 2 | `CREATE_CARTE` | créateur | `{id_carte, ville, pays, description, image_url}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='active', authentifiee=false, nb_recommandations=0, bloc_creation=index, ...)` |
-| 3 | `RECOMMANDER` | recommandeur | `{id_carte}` | `INSERT RECOMMANDATION(bloc_creation=index, pseudo=author, id_carte, origine='directe', active=true)`, puis `CARTE.nb_recommandations += 1` |
-| 4 | `REPUDIER` | recommandeur | `{id_carte}` | `UPDATE RECOMMANDATION SET active=false, bloc_fin=index, motif_fin='repudiation' WHERE pseudo=author AND id_carte=... AND active`, puis `nb_recommandations -= 1` |
-| 5 | `LANCER_BATTLE` | initiateur | `{id_battle, carte_a, carte_b, fin_prevue}` | `INSERT BATTLE(id_battle, createur_battle=author, carte_a, carte_b, votes_a=0, votes_b=0, statut='en_cours', fin_prevue, bloc_debut=index)` |
-| 6 | `VOTER_BATTLE` | votant | `{id_battle, id_carte}` | `INSERT VOTE(id_battle, pseudo=author, id_carte, bloc=index)`, puis incrémente `votes_a` ou `votes_b` |
-| 7 | `RESULTAT_BATTLE` | `null` (timer serveur) | `{id_battle, votes_a, votes_b, gagnant}` (gagnant = id_carte ou `null` si égalité) | `UPDATE BATTLE SET statut='terminee', gagnant=..., bloc_resultat=index`. Si gagnant non null : transfert des recommandations vers la gagnante (voir ci-dessous), puis pour la perdante `statut='archivee'`, `nb_recommandations=0`, `authentifiee=false` et `AUTHENTIFICATION.valide=false` |
-| 8 | `LEGITIMATION` | demandeur | `{id_carte}` | `INSERT LEGITIMATION(pseudo=author, id_carte, bloc=index)` (acceptation automatique, un seul bloc suffit) |
-| 9 | `REVENDICATION` | revendiquant (doit être légitimé) | `{id_carte, ancien_owner}` | `INSERT REVENDICATION(bloc=index, pseudo=author, id_carte, ancien_owner)`, puis `UPDATE CARTE SET owner=author` |
-| 10 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | `INSERT AUTHENTIFICATION(id_carte, pseudo=author, bloc=index, valide=true)`, puis `CARTE.authentifiee=true` |
-| 11 | `DESACTIVER_CARTE` | propriétaire ou légitimé | `{id_carte}` | `UPDATE CARTE SET statut='inactive'` |
-| 12 | `REACTIVER_CARTE` | propriétaire ou légitimé | `{id_carte}` | `UPDATE CARTE SET statut='active'` |
+| 1 | `INSCRIPTION` | nouvel utilisateur | `{}` | `INSERT UTILISATEUR(pseudo=author, bloc_inscription=id_bloc)`. En fonctionnement normal, la ligne `COMPTE` est écrite dans la même transaction ; elle n'est jamais rejouée lors d'une reconstruction |
+| 2 | `CREATE_CARTE` | créateur | `{id_carte, titre, ville, pays, description, image_url}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
+| 3 | `RECOMMANDER` | recommandeur | `{id_carte}` | Carte `ACTIVE` et sans recommandation active de `author` (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=author, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
+| 4 | `REPUDIER` | recommandeur | `{id_carte}` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=author AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
+| 5 | `LANCER_BATTLE` | initiateur | `{id_battle, carte_a, carte_b, fin_prevue}` | Deux cartes `ACTIVE`, distinctes, et aucune déjà dans une battle `EN_COURS` (sinon refus). `INSERT BATTLE(id_battle, createur_battle=author, carte_a, carte_b, statut='EN_COURS', gagnant=NULL, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)` |
+| 6 | `VOTER_BATTLE` | votant | `{id_battle, id_carte}` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de `author` (sinon refus). `INSERT VOTE(id_battle, pseudo=author, id_carte, bloc=id_bloc)` |
+| 7 | `RESULTAT_BATTLE` | `null` (timer serveur) | `{id_battle, votes_a, votes_b, gagnant}` (`gagnant` = id_carte, ou `null` si égalité) | Si `gagnant` est `null` : `UPDATE BATTLE SET statut='EGALITE', bloc_resultat=id_bloc`. Sinon : `statut='TERMINEE', gagnant=..., bloc_resultat=id_bloc` |
+| 8 | `RELANCER_BATTLE` | `null` (timer serveur) | `{id_battle, id_battle_precedente, fin_prevue}` | Suit un `RESULTAT_BATTLE` d'égalité. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b copiés depuis la précédente, statut='EN_COURS', fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle ligne `BATTLE`) |
+| 9 | `LEGITIMATION` | demandeur | `{id_carte}` | Carte `ACTIVE` et légitimation inexistante (sinon refus). `INSERT LEGITIMATION(pseudo=author, id_carte, bloc=id_bloc)` (acceptation automatique) |
+| 10 | `REVENDICATION` | revendiquant | `{id_carte}` | `author` légitimé pour la carte, carte `ACTIVE`, `author` différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=author, id_carte)`, puis `UPDATE CARTE SET owner=author` |
+| 11 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | Carte `ACTIVE`, `author` légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=author, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
 
-**Transfert des recommandations après une battle (cas d'utilisation 17)**
+### 4.3 Vérification de la cohérence
 
-> Lors d'un bloc `RESULTAT_BATTLE` avec un gagnant, chaque recommandation active de la carte perdante est traitée dans l'ordre alphabétique des pseudos, pour que le rejeu soit déterministe. Elle est d'abord close (`active=false`, `bloc_fin=index`, `motif_fin='transfert'`). Ensuite, si son auteur n'a pas déjà une recommandation active sur la carte gagnante, une nouvelle ligne est créée sur la gagnante (`bloc_creation=index`, `origine='transfert'`, `active=true`) et `nb_recommandations` de la gagnante augmente de 1. Si l'auteur recommandait déjà les deux cartes, son soutien n'est compté qu'une fois : aucune ligne n'est ajoutée, ce qui évite à la fois la collision avec l'index unique `(pseudo, id_carte) WHERE active` et un double comptage. Une recommandation transférée se comporte ensuite comme une recommandation directe : son auteur peut la répudier.
+La vérification est une action minimale du sujet. Elle est assurée par la fonction `chain_verify(chaine, difficulte)` du Module Blockchain, qui parcourt une chaîne et renvoie un statut, l'`id_bloc` du premier bloc invalide et la nature de l'anomalie. Cette fonction ne fait ni réseau ni SQL, ce qui la rend directement testable. La difficulté vaut 4.
 
-**Carte perdante et carte gagnante après une battle**
+Chaque bloc, genesis compris, subit les contrôles suivants, dans cet ordre :
 
-> La carte perdante passe au statut définitif `archivee`. Elle reste visible (consultation, historique, battles passées), et tous ses blocs restent dans la blockchain. Elle ne peut plus être recommandée, engagée dans une battle, légitimée, revendiquée, authentifiée ni réactivée (refus 422). Son badge d'authentification est retiré ; ses légitimations et revendications passées restent dans l'historique mais ne donnent plus aucun droit sur elle. La carte gagnante reste active, conserve son propriétaire, ses légitimations et son authentification, et voit sa valeur augmenter des recommandations transférées. En cas d'égalité, aucune carte n'est modifiée.
+| Contrôle | Règle vérifiée | Code d'anomalie | Anomalie détectée |
+|---|---|---|---|
+| Genesis | bloc 0 avec `prev_hash` égal à 64 zéros | `GENESIS_INVALIDE` | chaîne tronquée ou remplacée |
+| Continuité | `id_bloc` du bloc n égal à n | `INDEX_DISCONTINU` | bloc supprimé ou inséré |
+| Hash | hash recalculé sur (`id_bloc`, `horodatage`, `data`, `prev_hash`, `nonce`) égal au `hash` stocké | `HASH_INVALIDE` | **donnée modifiée frauduleusement** (`data`, `horodatage`, `nonce`...) |
+| Chaînage | `prev_hash` égal au `hash` du bloc précédent (blocs 1 et suivants) | `CHAINAGE_ROMPU` | bloc remplacé avec un hash recalculé |
+| Preuve de travail | `hash` commençant par 4 zéros hexadécimaux | `POW_INSUFFISANTE` | bloc forgé sans minage |
 
-**Inactivation et réactivation (cas d'utilisation 21)**
+Le genesis est miné comme les autres blocs : son hash et sa preuve de travail sont donc contrôlés comme ceux des autres blocs.
 
-> Le propriétaire de la carte ou un utilisateur légitimé pour elle peut la rendre inactive (`DESACTIVER_CARTE`), si elle est active et engagée dans aucune battle en cours (sinon refus 422). Une carte inactive ne peut plus être recommandée ni engagée dans une battle ; ses recommandations actives sont conservées et continuent de compter dans sa valeur, et leurs auteurs peuvent les répudier. Les mêmes utilisateurs peuvent la réactiver (`REACTIVER_CARTE`). Le statut `inactive` est donc réversible, contrairement à `archivee`.
+## 5. Cycle de vie du serveur : démarrage, restauration et arrêt
 
-**Légitimation, revendication et authentification**
-
-> Ces trois actions sont acceptées automatiquement dès que leurs conditions sont remplies, conformément aux choix du groupe : il n'existe pas d'état intermédiaire « en attente », d'où l'absence de colonne de statut dans leurs tables. La « transaction » de revendication est le contrôle effectué par le serveur avant le transfert de propriété : le demandeur doit être légitimé pour la carte, ne pas en être déjà propriétaire, et la carte ne doit pas être archivée. Si ces modalités ne sont pas remplies, la demande est refusée (`ERROR|403` ou `ERROR|422`), le propriétaire ne change pas et aucun bloc n'est créé, puisqu'un refus n'est pas une action validée (cas d'utilisation 8).
-
-### 5.3 Calcul du hash et représentation des champs
-
-Pour que le hash calculé en RAM soit identique après un aller-retour par la base et un redémarrage, la chaîne hachée et le format de chaque champ sont fixés.
-
-* **Chaîne hachée :** concaténation, dans cet ordre et séparée par `|`, de `index|timestamp|data|prev_hash|nonce`. Ce sont exactement les champs imposés par le sujet ; le pointeur `suivant` en est exclu. La découpe est sans ambiguïté même si `data` contenait un `|`, car tous les autres champs ont un format fixe (décimal ou 64 caractères hexadécimaux).
-* **Format des champs :** `index`, `timestamp` (millisecondes depuis l'epoch) et `nonce` en décimal ; `data` tel que stocké, octet pour octet, sans reformatage ; `prev_hash` en 64 caractères hexadécimaux minuscules (`"0"` répété 64 fois pour le genesis).
-* **Auteur :** il fait partie des données de l'action client et figure donc dans `data`. Il est ainsi couvert par le hash : réattribuer une action à un autre utilisateur modifie `data` et invalide le bloc. Les blocs sans auteur portent `"author":null` dans le JSON, ce qui évite toute valeur particulière dans une structure C.
-* **Résultat :** SHA-256 (fonction `SHA256` d'OpenSSL) en 64 caractères hexadécimaux minuscules, qui doit commencer par `difficulte` zéros, soit `0000`.
-* **Types en base :** `timestamp` et `nonce` en `BIGINT`, `data` en `TEXT` (voir section 4).
-
-### 5.4 Vérification de la cohérence
-
-La vérification est une action minimale du sujet (cas d'utilisation 26). Elle est assurée par la fonction `chain_verify()` du Module Blockchain, qui parcourt une chaîne et renvoie l'index du premier bloc invalide et la nature de l'anomalie, ou un succès. Cette fonction ne fait ni réseau ni SQL, ce qui la rend directement testable.
-
-| Contrôle | Règle vérifiée | Anomalie détectée |
-|---|---|---|
-| Genesis | bloc 0 avec `prev_hash` égal à 64 zéros | chaîne tronquée ou remplacée |
-| Continuité | `index` du bloc n égal à n | bloc supprimé ou inséré |
-| Hash | hash recalculé selon la section 5.3 égal au `hash` stocké | **donnée modifiée frauduleusement** (`data`, `timestamp`, `nonce`...) |
-| Chaînage | `prev_hash` égal au `hash` du bloc précédent | bloc remplacé avec un hash recalculé |
-| Preuve de travail | `hash` commençant par `difficulte` zéros | bloc forgé sans minage |
-
-**Déclenchement**
-
-* **Au démarrage :** sur la chaîne chargée depuis PostgreSQL, avant toute restauration (section 6.1).
-* **À la demande :** par la commande `verify` sur la console du serveur. Le serveur relit alors la table `blockchain` dans une chaîne temporaire, la vérifie, puis la compare bloc par bloc à la chaîne en RAM. Relire la base est nécessaire pour la démonstration : une modification faite avec pgAdmin pendant que le serveur tourne ne touche pas la RAM et ne serait pas visible autrement.
-
-**Données dérivées**
-
-> Après la chaîne, `verify` compare les tables dérivées à l'état reconstruit en RAM (cartes, propriétaires, statuts, valeurs, recommandations actives, battles). Une modification directe d'une table dérivée, par exemple un `nb_recommandations` gonflé, est donc signalée elle aussi. La commande `rebuild` reconstruit alors ces tables depuis la chaîne. La vérification n'est pas accessible aux clients : elle ne relève pas des actions d'un utilisateur et révélerait des détails internes.
-
-**Test d'altération**
-
-> Le test demandé par le sujet construit une chaîne de quelques blocs, vérifie qu'elle est valide, modifie un caractère du `data` d'un bloc, puis vérifie que `chain_verify()` signale un hash invalide sur ce bloc précis.
-
-## 6. Cycle de vie du serveur : démarrage, restauration et arrêt
-
-### 6.1 Démarrage et restauration du contexte
+### 5.1 Démarrage et restauration du contexte
 
 ```mermaid
 flowchart TD
-    A[Lecture de la configuration<br>IP, port, connexion PostgreSQL] --> B{Connexion<br>PostgreSQL ?}
-    B -->|Échec| G[Mode sans persistance<br>nouvelle chaîne : genesis en RAM]
-    B -->|Succès| C{Table blockchain<br>vide ?}
+    A[Lecture de la configuration<br>IP, port, connexion PostgreSQL] --> B{Base accessible<br>et lisible ?}
+    B -->|Non| G[Mode sans persistance<br>nouvelle chaîne : genesis en RAM]
+    B -->|Oui| C{Table blockchain<br>vide ?}
     C -->|Oui| D[Minage du genesis<br>et enregistrement en base]
-    C -->|Non| E[Chargement des blocs<br>ORDER BY index]
+    C -->|Non| E[Chargement des blocs<br>ORDER BY id_bloc]
     E --> F{chain_verify}
     F -->|Invalide| X[Message : bloc et anomalie<br>arrêt, code de sortie 2]
     F -->|Valide| H[Rejeu des blocs<br>sur l'état en RAM]
     D --> H
-    G --> H
-    H --> I{Tables dérivées<br>conformes ?}
-    I -->|Non| J[Reconstruction des tables<br>depuis la chaîne]
-    I -->|Oui ou sans BDD| K[Lancement des threads<br>console et timer]
+    H --> M[Chargement des comptes<br>table compte]
+    M --> I{Tables dérivées<br>conformes à l'état rejoué ?}
+    I -->|Non| J[Journalisation de l'écart<br>puis reconstruction des tables]
+    I -->|Oui| K[Lancement des threads<br>console et timer]
     J --> K
+    G --> K
     K --> L[Ouverture de la socket d'écoute<br>boucle accept]
 ```
-
-Le démarrage suit les cas UC01, UC02 et UC18 :
-
-1. **Configuration :** lecture de l'adresse IP, du port d'écoute et des paramètres de connexion PostgreSQL, initialisation des verrous.
-2. **Recherche de la sauvegarde :** connexion à PostgreSQL. Si la table `blockchain` est vide, le serveur mine le bloc genesis et l'enregistre. Sinon, il charge les blocs dans l'ordre des index et reconstruit la liste chaînée.
-3. **Vérification :** `chain_verify()` contrôle la chaîne chargée (section 5.4). Si elle est invalide, le serveur affiche l'index et la nature de l'anomalie, puis s'arrête avec le code 2 : restaurer un contexte à partir d'une chaîne falsifiée propagerait la fraude. L'équipe décide alors de la suite.
-4. **Restauration :** les blocs sont rejoués dans l'ordre sur un état vide, avec les règles de la section 5.2. On obtient les cartes actives, inactives et archivées, les propriétaires courants, les recommandations actives et répudiées, les valeurs, les battles, les légitimations, revendications et authentifications.
-5. **Contrôle de l'état persisté :** les tables dérivées sont comparées à l'état en RAM ; en cas d'écart, elles sont reconstruites depuis la chaîne, qui fait foi.
-6. **Reprise des battles :** le thread timer démarre et traite aussitôt, selon les règles de UC13, les battles dont la fin prévue est passée pendant l'arrêt du serveur. Les autres reprennent avec leur temps restant.
-7. **Ouverture aux clients :** création de la socket d'écoute et entrée dans la boucle `accept()`. Si la socket ne peut pas être ouverte (port déjà utilisé), le serveur affiche l'erreur et s'arrête sans démarrer (UC01).
-
-**Contexte d'un utilisateur connecté (UC06)**
-
-> Après un `LOGIN` accepté, la requête `GET_CONTEXT` renvoie le contexte de l'utilisateur : cartes créées et possédées, recommandations données et reçues, battles en cours ou terminées, légitimations, revendications et authentifications associées. Le serveur l'extrait de l'état en RAM en filtrant sur le pseudo, sous `state_lock` en lecture. Cet état étant exactement le résultat du parcours de la blockchain, le contexte est identique à celui qu'on obtiendrait en la reparcourant à chaque connexion, sans en avoir le coût. Un utilisateur sans aucune donnée reçoit un contexte vide.
-
-### 6.2 Base de données indisponible
-
-* **Au démarrage :** conformément au cas d'utilisation 2, le serveur considère qu'aucune sauvegarde n'existe. Il crée une nouvelle chaîne avec un genesis en RAM et fonctionne en **mode sans persistance** pour toute la session, ce que la console signale clairement. Il ne tente pas de se reconnecter en cours de session : cette chaîne neuve ne pourrait pas être fusionnée avec une chaîne déjà sauvegardée (deux genesis différents). Les comptes créés pendant la session n'existent qu'en RAM.
-* **En cours de session :** si la transaction d'un bloc échoue (`COMMIT` impossible, connexion perdue), le serveur exécute `ROLLBACK`. L'action, déjà validée et minée, reste acceptée : le bloc est ajouté à la chaîne et à l'état en RAM, puis placé dans une file de blocs en attente (avec, pour une inscription, la ligne `COMPTE`). À chaque écriture suivante, et toutes les dix secondes depuis le thread timer, le serveur tente de rétablir la connexion (`PQreset`) et écrit d'abord les blocs en attente, dans l'ordre, chacun avec ses effets. La base reste ainsi un préfixe exact de la chaîne en RAM.
-* **À l'arrêt :** une dernière tentative d'écriture des blocs en attente est faite (section 6.3, étape 5). Les blocs qui n'ont pu être écrits sont signalés sur la console.
-
-### 6.3 Arrêt propre du serveur
-
-Le cahier des charges (§6, cas d'utilisation 10 et 27 du sujet, repris par UC04) exige « un moyen d'arrêter le serveur et de libérer les ressources utilisées ». La démonstration de la Phase 4 en dépend (« arrêt du serveur », puis « redémarrage à chaud » et restauration du contexte). Cette section décrit le déclencheur de l'arrêt et la séquence de libération des ressources.
-
-```mermaid
-sequenceDiagram
-    participant Admin as Administrateur
-    participant Main as Thread principal<br>(boucle accept)
-    participant Clients as Threads clients
-    participant Timer as Thread timer battles
-    participant BDD as PostgreSQL
-
-    Admin->>Main: SIGINT / SIGTERM ou commande "stop"
-    Main->>Main: drapeau shutdown_requested = 1
-    Main->>Main: fermeture de la socket d'écoute
-    Main->>Clients: message SERVER_SHUTDOWN
-    Clients-->>Main: fin de la requête en cours puis pthread_exit
-    Main->>Timer: arrêt demandé, pthread_join
-    Main->>BDD: écriture des blocs en attente, PQfinish
-    Main->>Main: libération blockchain, état, mutex, sockets
-    Main-->>Admin: code de sortie 0
-```
-
-#### Déclenchement
-
-L'arrêt peut être demandé de deux façons, qui aboutissent au même traitement :
-
-* **Signal système :** le serveur intercepte `SIGINT` (Ctrl+C) et `SIGTERM` avec `sigaction()`. Le gestionnaire de signal se limite à positionner un drapeau global `volatile sig_atomic_t shutdown_requested`, car seules des opérations très restreintes sont autorisées dans un gestionnaire de signal (pas de `free`, de `printf` ni d'appel à libpq).
-* **Commande d'administration :** le thread console lit l'entrée standard du serveur. La commande `stop` positionne le même drapeau. Elle est accessible uniquement depuis la console du serveur, jamais par les sockets clients : aucun client ne peut donc arrêter la plateforme.
-
-La boucle `accept()` du thread principal utilise un délai d'attente (`poll()` avec timeout d'une seconde) afin de tester régulièrement le drapeau au lieu de rester bloquée indéfiniment.
-
-#### Séquence de libération des ressources
-
-Une fois le drapeau levé, le thread principal exécute les étapes suivantes, dans cet ordre :
-
-1. **Arrêt des nouvelles connexions :** fermeture de la socket d'écoute (`close()`), ce qui libère le port 8000.
-2. **Prévenir les clients :** envoi du message `SERVER_SHUTDOWN` à chaque client connecté (voir `docs/socket.md`), pour que l'interface JavaFX affiche l'arrêt au lieu d'une erreur de connexion.
-3. **Terminer les threads clients :** chaque thread termine la requête en cours (y compris un minage déjà lancé, pour ne pas perdre une action validée), refuse les nouvelles requêtes, ferme sa socket puis se termine. Le thread principal attend leur fin avec `pthread_join()`.
-4. **Arrêter les threads timer et console :** les battles encore ouvertes ne sont pas résolues de force. Leur bloc `LANCER_BATTLE` est déjà dans la blockchain et leur statut `en_cours` est restauré au redémarrage (section 6.1, étape 6).
-5. **Finaliser la base de données :** les blocs en attente d'écriture (section 6.2) sont enregistrés si la base répond, puis la connexion est fermée avec `PQfinish()`.
-6. **Libérer la mémoire :** parcours de la liste chaînée de la blockchain pour libérer chaque `Bloc`, libération des tableaux de l'état en RAM et de la table des clients connectés, puis destruction des verrous (`pthread_mutex_destroy`, `pthread_rwlock_destroy`).
-7. **Sortie du processus** avec le code `0`.
-
-#### Garanties
-
-> Toute action acceptée avant l'arrêt a été inscrite dans un bloc, puis sauvegardée en base si celle-ci était disponible (UC17). L'arrêt n'introduit donc aucune perte de données : le redémarrage à chaud recharge la blockchain depuis PostgreSQL et reconstruit le contexte (UC02 et UC18). Une vérification de la mémoire avec `valgrind --leak-check=full` après un arrêt permet de contrôler l'absence de fuite.
-
-## 7. Protocole applicatif côté serveur
-
-Le protocole est décrit en détail dans `socket.md` (dictionnaire des messages, format des erreurs). Cette section précise comment le serveur le met en œuvre. Le côté client est décrit dans `client.md`.
-
-### 7.1 Traitement d'une requête
-
-Chaque client est servi par son propre thread, qui répète les étapes suivantes :
-
-1. **Réception :** le Module Réseau lit une requête sur la socket du client.
-2. **Décodage :** le Parser découpe la chaîne sur `|`. Il identifie la commande dans une table des commandes connues (nom et nombre d'arguments attendus), puis contrôle les arguments : identifiants numériques, longueurs maximales des champs (section 3), absence de caractères de contrôle. Une commande inconnue ou un argument invalide est refusé par `ERROR|400|...`, sans appeler le Contrôleur. Comme `|` est le séparateur, un champ qui en contient un produit un nombre d'arguments incorrect et est refusé de la même façon.
-3. **Règles métier :** le Contrôleur prend `chain_mutex` et applique les règles de `regles-metier.md` à l'état en RAM. En cas de refus, il relâche le verrou, le serveur répond `ERROR|<code>|<message>` et aucun bloc n'est créé.
-4. **Inscription :** si l'action est valide, le Contrôleur construit le champ `data` (`fonction`, `author` égal au pseudo du client, `contenu` ; section 5.2), mine le bloc, l'enregistre en base avec ses effets dans une transaction unique, l'ajoute à la chaîne en RAM et l'applique à l'état (section 2.1), puis relâche `chain_mutex`.
-5. **Réponse :** le Parser encode la réponse `OK_*` correspondante, que le Module Réseau envoie au client, puis les messages poussés sont diffusés aux autres clients (section 2.2).
-
-Les requêtes de consultation (`GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS`) sautent les étapes 3 et 4 : elles lisent l'état en RAM sous `state_lock` en lecture, sans créer de bloc.
-
-### 7.2 Correspondance entre commandes et blocs
-
-| Commande client | `fonction` du bloc (section 5.2) | Réponse |
-|---|---|---|
-| `LOGIN` | `INSCRIPTION` si le pseudo est nouveau, sinon aucun bloc (identification de la connexion, UC05) | `OK_LOGIN` |
-| `GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS` | aucun bloc (consultation) | suite de messages d'état |
-| `CREATE_CARD` | `CREATE_CARTE` | `OK_CARD` |
-| `RECOMMEND` | `RECOMMANDER` | `OK_RECOMMEND` |
-| `REPUDIATE` | `REPUDIER` | `OK_REPUDIATE` |
-| `START_BATTLE` | `LANCER_BATTLE` | `OK_BATTLE` |
-| `VOTE_BATTLE` | `VOTER_BATTLE` | `OK_VOTE` |
-| `LEGITIMATE` | `LEGITIMATION` | `OK_LEGITIMATE` |
-| `CLAIM` | `REVENDICATION` | `OK_CLAIM` |
-| `AUTHENTICATE` | `AUTHENTIFICATION` | `OK_AUTHENTICATE` |
-| *(aucune : timer du serveur)* | `RESULTAT_BATTLE` | *(aucune, le résultat est poussé par un message `BATTLE`)* |
-
-Deux messages ne suivent pas le schéma requête puis réponse : `ERROR|<code>|<message>` répond à toute requête refusée, et `SERVER_SHUTDOWN` est émis spontanément par le serveur lors de son arrêt (section 6.3). Les messages d'état poussés (`CARD`, `REC`, `BATTLE`, `USER`, `ACTION`) sont décrits dans `client.md`.
-
-### 7.3 Représentation des erreurs et des refus
-
-Côté serveur, chaque fonction du Parser et du Contrôleur renvoie une structure `Resultat { int code; char message[128]; }`, où le code `0` signifie un succès. Aucune de ces fonctions n'écrit sur la socket : seul le thread client transforme un résultat non nul en `ERROR|<code>|<message>`. Les refus sont donc produits à un seul endroit et testables sans réseau, en vérifiant le code renvoyé.
-
-| Code | Émetteur | Signification |
-|---|---|---|
-| 400 | Parser | Syntaxe invalide, commande inconnue, argument manquant ou trop long |
-| 403 | Contrôleur | Droits insuffisants : non légitimé pour la carte, recommandation de sa propre carte, vote d'un créateur de l'une des deux cartes de la battle, requête avant `LOGIN` |
-| 404 | Contrôleur | Carte, battle ou utilisateur introuvable |
-| 408 | Réseau | Connexion expirée : aucun `LOGIN` reçu dans le délai imparti |
-| 409 | Contrôleur | Conflit avec l'état : déjà recommandée, aucune recommandation à répudier, vote déjà enregistré, déjà légitimé, déjà authentifiée, déjà propriétaire, pseudo déjà connecté |
-| 410 | Contrôleur | Utilisateur indisponible : action nécessitant l'intervention d'un utilisateur déconnecté (UC17) |
-| 422 | Contrôleur | Action impossible dans l'état de l'objet : carte archivée, carte déjà engagée dans une battle, deux cartes identiques, battle terminée ou vote hors délai, vote pour une carte hors de la battle |
-| 503 | Réseau | Serveur complet ou en cours d'arrêt |
-| 500 | Serveur | Erreur interne inattendue (échec d'allocation par exemple) |
-
-**Délai de connexion (408) :** un client qui ne s'identifie pas par `LOGIN` dans le délai fixé par la constante `LOGIN_TIMEOUT_S` (30 secondes) reçoit `ERROR|408|Connexion expirée` et sa connexion est fermée, ce qui libère sa place (UC05).
-
-Un refus intervient toujours avant le minage : l'état en RAM, la chaîne et la base restent inchangés, aucun bloc n'est créé et aucun message n'est poussé aux autres clients. La liste détaillée des cas et de leurs messages figure dans `regles-metier.md` §12.
-
-## 8. Arborescence (des changements pourront être effectués selon l'évolution du projet)
-
-    SAE301/
-    ├── README.md                          # vue d'ensemble + sommaire renvoyant vers docs/
-    │
-    ├── docs/
-    │   ├── architecture.md                # archi serveur, concurrence, schéma BDD, blockchain, cycle de vie
-    │   ├── client.md                      # modèle client JavaFX (MVC)
-    │   ├── socket.md                      # protocole applicatif, format des messages, erreurs (§5.4)
-    │   ├── roles.md                       # répartition des rôles (ajouté)
-    │   ├── regles-metier.md               # règles métier, points ouverts du §13 (ajouté)
-    │   ├── diagrammes-sequence.md         # diagrammes de séquence (encore manquant, à faire)
-    │   └── Charte_Graphique/
-    │       └── ...                        # images, maquettes, palette de couleurs
-    │
-    ├── server/                            # (phase 2 - code C, vide pour l'instant)
-    │   ├── src/
-    │   │   ├── main.c                     # démarrage, threads principal, console et timer
-    │   │   ├── network/                   # sockets, threads clients, diffusion
-    │   │   ├── protocol/                  # Parser : décodage et encodage des messages
-    │   │   ├── blockchain/                # bloc, chaînage, SHA-256, preuve de travail, vérification
-    │   │   ├── state/                     # état courant en RAM et fonctions d'application des blocs
-    │   │   ├── db/                        # interface PostgreSQL (libpq)
-    │   │   └── business/                  # Contrôleur : règles métier (cartes, battles, légitimations...)
-    │   ├── include/
-    │   ├── tests/
-    │   └── Makefile
-    │
-    ├── client/                            # (phase 2 - code Java/JavaFX, vide pour l'instant)
-    │   ├── src/
-    │   │   ├── main/
-    │   │   │   ├── java/
-    │   │   │   │   ├── model/             # classes du domaine (Carte, Utilisateur, Battle...)
-    │   │   │   │   ├── controller/        # contrôleurs JavaFX
-    │   │   │   │   ├── view/              # FXML
-    │   │   │   │   └── network/           # NetworkClient (sockets)
-    │   │   │   └── resources/
-    │   │   │       └── fxml/
-    │   │   └── test/
-    │   └── pom.xml (ou build.gradle)
-    │
-    └── db/
-        └── schema.sql                     # script de création des tables PostgreSQL
