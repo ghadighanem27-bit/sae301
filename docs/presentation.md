@@ -15,7 +15,7 @@ Le projet mobilise des compétences complémentaires : développement logiciel e
 
 ## 2. Objectifs
 
-L'objectif général est de réaliser une plateforme où des utilisateurs, connectés depuis plusieurs clients, peuvent créer des cartes, les recommander, les confronter, les revendiquer et les authentifier, chaque action validée étant inscrite de manière infalsifiable dans une blockchain.
+L'objectif général est de réaliser une plateforme où des utilisateurs, connectés depuis plusieurs clients, peuvent créer des cartes, les recommander, les confronter, les revendiquer et les authentifier, chaque action validée étant inscrite dans une blockchain qui rend toute altération détectable.
 
 Cet objectif général se décline en objectifs précis :
 
@@ -28,7 +28,7 @@ Cet objectif général se décline en objectifs précis :
 
 ## 3. Finalité
 
-La plateforme a pour finalité de démontrer qu'un mécanisme de confiance (une blockchain privée simplifiée) peut garantir l'historique d'un service collaboratif de recommandation sans dépendre d'une confiance aveugle envers les utilisateurs ni envers l'administrateur du système.
+La plateforme a pour finalité de démontrer qu'un mécanisme de confiance (une blockchain privée simplifiée) peut garantir l'historique d'un service collaboratif de recommandation sans dépendre d'une confiance aveugle envers les utilisateurs : toute altération de l'historique, y compris par l'administrateur du système, est détectée par la vérification de la chaîne.
 
 Elle offre à l'utilisateur une expérience simple et familière : soutenir des contenus qu'il apprécie, à la manière d'un « like ». Elle s'appuie en coulisses sur un mécanisme rigoureux : chaque action est validée par le serveur, minée dans un bloc chaîné par son empreinte, puis sauvegardée. L'historique ne peut pas être réécrit sans que l'altération soit détectée.
 
@@ -46,7 +46,7 @@ Le cahier des charges laisse libre la nature des objets représentés par les ca
 
 - **un objet naturellement recommandable :** chacun a des villes préférées et des arguments pour les défendre ;
 - **une confrontation intuitive :** comparer deux villes, par exemple Paris et Lyon, est immédiatement compréhensible, ce qui donne tout son sens aux battles ;
-- **une description simple :** une carte se décrit par sa ville, son pays, un texte de présentation et une image ;
+- **une description simple :** une carte se décrit par un titre, sa ville, son pays, un texte de présentation et, éventuellement, une image accompagnée de son crédit ;
 - **des notions de légitimité cohérentes :** un utilisateur peut raisonnablement se dire « porteur » de sa ville (Maire), ce qui justifie la légitimation et la revendication dans un cadre simulé.
 
 ### 4.3. Les notions clés
@@ -74,13 +74,7 @@ Le **client humain** peut se connecter au serveur et est doté d'une interface g
 
 **Une séparation stricte des responsabilités.** Réseau, protocole, logique métier, blockchain et persistance forment des blocs distincts, de même que l'interface, le modèle et la couche réseau côté client.
 
-## 6. Périmètre
-
-**Inclus :** l'ensemble des actions minimales du cahier des charges, la restauration du contexte au redémarrage, la vérification de cohérence de la blockchain, l'arrêt propre du serveur, une interface graphique complète et un client automatique optionnel.
-
-**Exclu :** la vérification d'identité réelle, tout mode d'accès autre que les sockets (aucune API REST), une blockchain distribuée sur plusieurs serveurs, ainsi que le partage ciblé de cartes et le bot automatique, qui relève du périmètre optionnel.
-
-## 7. Technologies
+## 6. Technologies
 
 | Domaine | Choix |
 | :--- | :--- |
@@ -93,7 +87,7 @@ Le **client humain** peut se connecter au serveur et est doté d'une interface g
 | Versions | Git (dépôt GitLab) |
 | Hébergement | Machine virtuelle Azure |
 
-## 8. Qualités visées
+## 7. Qualités visées
 
 - **Intégrité :** toute modification d'un bloc est détectable.
 - **Traçabilité :** l'historique complet de chaque carte est conservé.
@@ -102,7 +96,7 @@ Le **client humain** peut se connecter au serveur et est doté d'une interface g
 - **Réactivité :** l'interface graphique n'est jamais figée par un échange réseau.
 - **Testabilité et maintenabilité :** code modulaire, tests automatisés, documentation à jour.
 
-## 9. Déroulement du projet
+## 8. Déroulement du projet
 
 Le projet est mené en quatre phases successives, chacune livrée sous une étiquette Git dédiée.
 

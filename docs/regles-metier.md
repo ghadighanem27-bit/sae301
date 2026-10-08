@@ -51,7 +51,7 @@ Pour une battle, la durée configurée sert à calculer `fin_prevue` au moment d
 | `pays` | oui | 60 caractères maximum, non vide |
 | `description` | oui | 400 caractères maximum, non vide |
 | `image_url` | non | URL `http(s)`, 200 caractères maximum |
-| `credit_image` | oui si `image` est renseignée, interdit sinon | 100 caractères maximum |
+| `credit_image` | oui si `image_url` est renseignée, interdit sinon | 100 caractères maximum |
 
 * Les limites par champ sont exprimées en **caractères** : le client les applique pour guider la saisie. « Non vide » s'entend après suppression des espaces de début et de fin.
 
@@ -101,7 +101,7 @@ Les cartes `INACTIVE` et `ARCHIVEE` restent visibles dans les listes avec leur s
 
 * Le **mot de passe** fait 8 à 64 caractères, sans `|` ni caractère de contrôle. Il est stocké haché avec SHA-256 et un sel aléatoire de 16 octets propre à chaque compte (OpenSSL) ; il n'apparaît jamais dans la blockchain et n'est jamais transmis à un autre client.
 
-* Le mot de passe circule en clair sur la socket, dans le réseau local de l'IUT : le chiffrement du transport est hors périmètre et sera signalé comme limite dans la spécification technique.
+* Le mot de passe circule en clair sur la socket, entre le client et le serveur hébergé sur Azure : le chiffrement du transport est hors périmètre et sera signalé comme limite dans la spécification technique.
 
 **RM-08 - Connexions.**
 
@@ -194,7 +194,7 @@ Les cartes `INACTIVE` et `ARCHIVEE` restent visibles dans les listes avec leur s
 |---|---|---|
 | 1 | Aucun vote | **Annulation** (`ANNULATION`) : la battle est close, les deux cartes restent `ACTIVE`, rien d'autre ne change |
 | 2 | Une carte a strictement plus de votes que l'autre | **Victoire** (`VICTOIRE`) de cette carte (RM-17) |
-| 3 | Égalité non nulle et le nombre d'égalités atteint la limite (**5**, paramètre) | **Tirage au sort** équitable par le serveur (`TIRAGE_AU_SORT`) ; la carte tirée gagne (RM-17) |
+| 3 | Égalité non nulle et le nombre d'égalités déjà inscrites dans la chaîne des battles atteint la limite (**5**, paramètre) : la sixième situation d'égalité donne donc lieu au tirage | **Tirage au sort** équitable par le serveur (`TIRAGE_AU_SORT`) ; la carte tirée gagne (RM-17) |
 | 4 | Égalité non nulle et le nombre d'égalités reste inférieur à la limite | **Égalité** (`EGALITE`) : la battle est close et une nouvelle battle est créée par `RELANCER_BATTLE` |
 
 * **Chaque fin de battle est inscrite dans la blockchain** dans un bloc `RESULTAT_BATTLE` portant son `type_fin`. Le gagnant d'un tirage au sort est inscrit dans le bloc : on ne le retire pas au hasard lors d'une restauration.

@@ -24,13 +24,13 @@ L'architecture s'articule autour des composants suivants :
 
 * **Serveur Central C (VM Azure) :** Processus principal hébergé sur une Machine Virtuelle sous Linux Debian dans le cloud Azure. Développé en C, ce serveur multi-thread traite les requêtes de multiples clients en parallèle, sans que les temps de traitement ou les calculs cryptographiques ne bloquent la boucle principale (section 2.2). Il fait autorité sur la logique métier : il valide les actions, calcule la preuve de travail, conserve en RAM la blockchain privée (hashage SHA-256) et l'état courant de la plateforme qui en est déduit.
 
-* **Base de données PostgreSQL :** Assure la persistance des données et la restauration du contexte au redémarrage. Le serveur C s'y connecte via la bibliothèque libpq sur le port standard 5432. Elle contient deux niveaux de données : la table `blockchain`, qui conserve les blocs validés et reste la référence (traçabilité de l'historique, sauvegarde du contexte), et des tables d'état courant (utilisateurs, cartes, recommandations, battles, votes, légitimations, revendications, authentifications) dérivées de la blockchain. S'y ajoute la table `compte` (mots de passe hachés), volontairement tenue hors de la blockchain. Les tables d'état courant sont mises à jour dans la même transaction que l'écriture du bloc et peuvent être reconstruites à partir de la blockchain.
+* **Base de données PostgreSQL :** Assure la persistance des données et la restauration du contexte au redémarrage. Le serveur C s'y connecte via la bibliothèque libpq sur le port standard 5432. Elle contient deux niveaux de données : la table `blockchain`, qui conserve les blocs validés et reste la référence (traçabilité de l'historique, sauvegarde du contexte), et des tables d'état courant (cartes, recommandations, battles, votes, légitimations, revendications, authentifications) dérivées de la blockchain. S'y ajoutent les tables `utilisateur` et `compte` (pseudos et mots de passe hachés), volontairement tenues hors de la blockchain (RM-09) : elles ne sont pas dérivées et ne peuvent pas être reconstruites. Les tables d'état courant sont mises à jour dans la même transaction que l'écriture du bloc et peuvent être reconstruites à partir de la blockchain.
 
 * **pgAdmin 4 (Outil d'Administration) :** Interface web de gestion du SGBD, déployée en parallèle dans un conteneur Docker sur la même VM. Cet outil est réservé à l'équipe de développement pour administrer PostgreSQL, vérifier les tables et simuler une modification frauduleuse de données lors de la démonstration de la Phase 4.
 
 **Choix de l'hébergement sur Azure**
 
->Plutôt que de déployer notre serveur sur un poste physique ou sur un serveur partagé (comme Linserv), nous avons privilégié une machine virtuelle sur le cloud Azure. Cette solution nous offre un contrôle total sur l'environnement d'exécution et facilite grandement le travail collaboratif à distance. Elle nous a notamment permis de démarrer et d'arrêter le serveur à la demande pour nos sessions de développement et de test.
+>Plutôt que de déployer notre serveur sur un poste physique ou sur un serveur partagé (comme Linserv), nous avons privilégié une machine virtuelle sur le cloud Azure. Cette solution nous offre un contrôle total sur l'environnement d'exécution et facilite grandement le travail collaboratif à distance. Elle nous a notamment permis de démarrer et d'arrêter le serveur à la demande pour nos sessions de développement et de test. Cet écart avec l'hébergement proposé par le cahier des charges (linserv-info-01) est un choix assumé par le groupe et validé.
 
 **Sélection de PostgreSQL et de son interface**
 
@@ -81,11 +81,11 @@ Le flux de traitement de l'application s'organise selon des modules à responsab
 
 **Échec de la base de données**
 
-> Deux situations sont distinguées. Si la base est inaccessible ou illisible au démarrage, le serveur fonctionne en mode sans persistance pour toute la durée du processus : l'étape (2) est omise et aucune écriture en base n'est tentée, même si la base redevient disponible. Sinon, la base contiendrait une chaîne incomplète et `chain_verify` signalerait `INDEX_DISCONTINU` au redémarrage suivant. Si la base était disponible au démarrage et qu'une transaction échoue en fonctionnement, l'action est refusée par `ERROR|500|Erreur de sauvegarde`, le bloc miné est abandonné et ni la chaîne ni l'état en RAM ne sont modifiés : le prochain bloc reprendra le même `id_bloc`. La chaîne en RAM et celle de la base restent ainsi identiques.
+> Deux situations sont distinguées. Si la base est inaccessible ou illisible au démarrage, le serveur fonctionne en mode mémoire seule pour toute la durée du processus : l'étape (2) est omise et aucune écriture en base n'est tentée, même si la base redevient disponible. Sinon, la base contiendrait une chaîne incomplète et `chain_verify` signalerait `INDEX_DISCONTINU` au redémarrage suivant. Si la base était disponible au démarrage et qu'une transaction échoue en fonctionnement, l'action est refusée par `ERROR|500|Erreur interne`, le bloc miné est abandonné et ni la chaîne ni l'état en RAM ne sont modifiés : le prochain bloc reprendra le même `id_bloc`. Aucun bloc n'est mis « en attente ». Si la fin d'une battle arrive pendant la panne, le thread timer retente l'inscription toutes les 5 secondes (RM-26) pendant que les votes de cette battle sont refusés. La chaîne en RAM et celle de la base restent ainsi identiques.
 
 **Pourquoi un état courant en RAM**
 
-> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner en mode sans persistance lorsque PostgreSQL est indisponible au démarrage (UC02 et UC17). Il correspond aussi directement à la restauration demandée par le sujet (UC06 et UC18) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 4.3).
+> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner en mode mémoire seule lorsque PostgreSQL est indisponible au démarrage (UC02). Il correspond aussi directement à la restauration demandée par le sujet (UC06 et UC18) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 4.3).
 
 **La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
 
@@ -104,8 +104,8 @@ Le serveur est **multi-thread** (threads POSIX, `pthread`), et non multi-process
 | Thread | Nombre | Rôle |
 |---|---|---|
 | Principal | 1 | Boucle `accept()` avec `poll()` (délai d'une seconde pour tester le drapeau d'arrêt), contrôle du nombre de clients, création d'un thread par client accepté. |
-| Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 5.2), `verify` et `rebuild` (section 4.3). |
-| Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : la carte qui a le plus de votes gagne ; en cas d'égalité avec au moins un vote, la battle est relancée pour une nouvelle période de 60 secondes ; lorsque le nombre d'égalités consécutives atteint la limite inscrite dans le bloc `LANCER_BATTLE` (`limite_egalites`, 5 par défaut), un tirage au sort désigne la gagnante ; sans aucun vote, la battle est annulée. Chaque issue produit un bloc. |
+| Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 5.2), `verify` (section 4.3) et `rebuild` (section 5.1). `verify` et `rebuild` prennent `chain_mutex` pendant la relecture de la base, car la connexion libpq n'est utilisable que sous ce verrou : les écritures des clients attendent la fin de la commande. `rebuild` reconstruit les tables dérivées à partir de la blockchain vérifiée. |
+| Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : sans aucun vote, la battle est annulée (`ANNULATION`) ; la carte qui a le plus de votes gagne (`VICTOIRE`) ; en cas d'égalité avec au moins un vote, la battle est close (`EGALITE`) puis une nouvelle battle, d'identifiant différent, est ouverte par `RELANCER_BATTLE` pour 60 secondes ; lorsque le nombre d'égalités déjà inscrites dans la chaîne des battles atteint la limite inscrite dans le bloc `LANCER_BATTLE` (`limite_egalites`, 5 par défaut), un tirage au sort désigne la gagnante (`TIRAGE_AU_SORT`). Chaque fin de battle produit un bloc `RESULTAT_BATTLE` (RM-16). |
 | Client | 1 par client connecté | Lit les requêtes de son client, les fait traiter, envoie les réponses. |
 
 **Nombre maximal de clients**
@@ -133,7 +133,7 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
 
 **Déconnexion d'un client (UC17)**
 
-> Le thread du client détecte la déconnexion, volontaire ou due à une coupure réseau (lecture qui renvoie 0 ou une erreur). Il libère alors la socket et les ressources associées : l'entrée de la table des clients est retirée sous `clients_mutex`, ce qui libère une place (UC05), l'utilisateur est marqué comme déconnecté (`connecte = 0`) et un message poussé `USER` en informe les autres clients. Toutes les actions acceptées avant la déconnexion sont déjà inscrites dans la blockchain et sauvegardées en base si elle est disponible. **Règle d'absence :** une action qui nécessite l'intervention d'un utilisateur déconnecté est refusée par `ERROR|410|Utilisateur indisponible` ; les votes déjà émis par cet utilisateur restent valables et une battle en cours continue normalement, le timer ne dépendant d'aucun client.
+> Le thread du client détecte la déconnexion, volontaire ou due à une coupure réseau (lecture qui renvoie 0 ou une erreur). Il libère alors la socket et les ressources associées : l'entrée de la table des clients est retirée sous `clients_mutex`, ce qui libère une place (UC05), l'utilisateur est marqué comme déconnecté (`connecte = 0`) et un message poussé `USER` en informe les autres clients. Toutes les actions acceptées avant la déconnexion sont déjà inscrites dans la blockchain et sauvegardées en base si elle est disponible. **Règle d'absence :** aucune action n'exige la réponse d'un autre utilisateur (acceptations automatiques, RM-27), l'absence d'un utilisateur ne bloque donc aucune action ; ses cartes restent actives, les votes déjà émis par cet utilisateur restent valables et une battle en cours continue normalement, le timer ne dépendant d'aucun client.
 
 ## 3. Modèle de la base de données
 
@@ -150,7 +150,6 @@ erDiagram
 
     UTILISATEUR {
         string pseudo PK
-        int bloc_inscription FK
     }
 
     COMPTE {
@@ -161,8 +160,8 @@ erDiagram
 
     CARTE {
         int id_carte PK
-        string creator FK
-        string owner FK
+        string createur FK
+        string proprietaire FK
         string titre
         statut_carte statut
         string image_url
@@ -180,7 +179,10 @@ erDiagram
         int carte_a FK
         int carte_b FK
         statut_battle statut
+        type_fin type_fin
         int gagnant FK
+        int id_battle_precedente FK
+        int limite_egalites
         bigint fin_prevue
         int bloc_debut FK
         int bloc_resultat FK
@@ -220,12 +222,11 @@ erDiagram
     }
 
     %% Relations UTILISATEUR
-    BLOCKCHAIN ||--o| UTILISATEUR : "inscrit au (bloc_inscription)"
     UTILISATEUR ||--o| COMPTE : "s'identifie avec"
 
     %% Relations CARTE
-    UTILISATEUR ||--o{ CARTE : "cree (creator)"
-    UTILISATEUR ||--o{ CARTE : "possede (owner)"
+    UTILISATEUR ||--o{ CARTE : "cree (createur)"
+    UTILISATEUR ||--o{ CARTE : "possede (proprietaire)"
     BLOCKCHAIN ||--o{ CARTE : "enregistree dans (bloc_creation)"
 
     %% Relations BATTLE
@@ -233,6 +234,7 @@ erDiagram
     CARTE ||--o{ BATTLE : "participe en tant que (carte_a)"
     CARTE ||--o{ BATTLE : "participe en tant que (carte_b)"
     CARTE |o--o{ BATTLE : "remporte (gagnant)"
+    BATTLE |o--o| BATTLE : "relance (id_battle_precedente)"
     BLOCKCHAIN ||--o{ BATTLE : "debute au (bloc_debut)"
     BLOCKCHAIN |o--o{ BATTLE : "se termine au (bloc_resultat)"
 
@@ -274,30 +276,32 @@ erDiagram
 - `prev_hash` et `hash` : `CHAR(64)`, `prev_hash` du bloc genesis = 64 zéros
 - `UNIQUE(hash)`
 
-**UTILISATEUR** (<u>pseudo</u>, #bloc_inscription)
+**UTILISATEUR** (<u>pseudo</u>)
 - `pseudo` : `VARCHAR(32)`
-- `#bloc_inscription` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 
 **COMPTE** (<u>#pseudo</u>, hash_mdp, sel)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `hash_mdp` : hash du mot de passe salé (le sel est concaténé au mot de passe avant le hachage)
-- `sel` : valeur aléatoire générée par le serveur à l'inscription
+- `sel` : valeur aléatoire de 16 octets générée par le serveur à l'inscription
 
-**CARTE** (<u>id_carte</u>, #creator, #owner, titre, statut, image_url, credit_image, ville, pays, description, nb_recommandations, #bloc_creation)
-- `#creator` référence `UTILISATEUR.pseudo`
-- `#owner` référence `UTILISATEUR.pseudo` (égal à `creator` à la création)
+**CARTE** (<u>id_carte</u>, #createur, #proprietaire, titre, statut, image_url, credit_image, ville, pays, description, nb_recommandations, #bloc_creation)
+- `#createur` référence `UTILISATEUR.pseudo`
+- `#proprietaire` référence `UTILISATEUR.pseudo` (égal à `createur` à la création)
 - `#bloc_creation` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 - `statut` ∈ statut_carte
 - `id_carte` : `INT`
 - `titre`, `ville`, `pays` : `VARCHAR(60)` ; `description` : `VARCHAR(400)` ; `image_url` : `VARCHAR(200)` (nullable) ; `credit_image` : `VARCHAR(100)` (obligatoire si `image_url` est renseignée, `NULL` sinon)
 - `nb_recommandations`
-- `titre`, `image_url`, `credit_image`, `ville`, `pays` et `description` sont immuables après création ; `owner`, `statut` et `nb_recommandations` évoluent avec les actions
+- `titre`, `image_url`, `credit_image`, `ville`, `pays` et `description` sont immuables après création ; `proprietaire`, `statut` et `nb_recommandations` évoluent avec les actions
 
-**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
+**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, statut, type_fin, #gagnant, #id_battle_precedente, limite_egalites, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
 - `#carte_a` référence `CARTE.id_carte`
 - `#carte_b` référence `CARTE.id_carte`
-- `#gagnant` référence `CARTE.id_carte` (nullable)
+- `#gagnant` référence `CARTE.id_carte` (nullable : renseigné seulement pour `VICTOIRE` et `TIRAGE_AU_SORT`)
+- `#id_battle_precedente` référence `BATTLE.id_battle` (nullable : renseigné pour une battle ouverte par `RELANCER_BATTLE`)
+- `limite_egalites` : `INT`, copiée de la battle d'origine
+- `type_fin` ∈ type_fin (nullable tant que la battle est en cours)
 - `#bloc_debut` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 - `#bloc_resultat` référence `BLOCKCHAIN.id_bloc` (nullable), `UNIQUE`
 - `statut` ∈ statut_battle
@@ -336,12 +340,17 @@ erDiagram
 **statut_carte** : état d'une carte
 - `ACTIVE` : carte visible, recommandable, engageable en battle, légitimable et revendicable (valeur à la création)
 - `INACTIVE` : carte mise de côté à la demande de son propriétaire légitimé ; elle ne peut plus être recommandée, engagée en battle, légitimée, revendiquée ni authentifiée, mais conserve ses recommandations actives et son authentification
-- `ARCHIVEE` : carte ayant perdu une battle ; statut définitif, la carte ne peut jamais redevenir `ACTIVE` ; elle perd ses recommandations actives et ne peut plus être recommandée, engagée en battle, légitimée ni revendiquée ; son historique reste dans la blockchain
+- `ARCHIVEE` : carte ayant perdu une battle ; statut définitif, la carte ne peut jamais redevenir `ACTIVE` ; elle perd ses recommandations actives et son authentification, et ne peut plus être recommandée, répudiée, engagée en battle, légitimée, revendiquée ni authentifiée ; son historique reste dans la blockchain
 
 **statut_battle** : état d'une battle
 - `EN_COURS` : vote ouvert pendant 60 secondes (valeur au lancement)
-- `EGALITE` : timer écoulé avec autant de votes pour chaque carte ; la battle est close sans gagnant et une nouvelle ligne `BATTLE` est créée pour la relance
-- `TERMINEE` : un gagnant est désigné (`gagnant` renseigné et `bloc_resultat` renseigné)
+- `TERMINEE` : la battle est close par un bloc `RESULTAT_BATTLE` (`bloc_resultat` renseigné) ; `type_fin` précise l'issue
+
+**type_fin** : issue d'une battle (RM-16)
+- `VICTOIRE` : une carte a strictement plus de votes ; `gagnant` renseigné
+- `TIRAGE_AU_SORT` : égalité alors que la limite d'égalités est atteinte ; `gagnant` renseigné, désigné par le serveur et inscrit dans le bloc
+- `EGALITE` : égalité non nulle sous la limite ; la battle est close sans gagnant et une nouvelle ligne `BATTLE` est créée par `RELANCER_BATTLE`
+- `ANNULATION` : aucun vote ; les deux cartes restent `ACTIVE`
 
 ## 4. Structure de la blockchain : format des blocs et du champ `data`
 
@@ -386,44 +395,44 @@ FONCTION|auteur|champ1|champ2|...
 
 **Règles de sérialisation**
 
-* Le premier champ est le nom de la fonction, le deuxième le pseudo de l'auteur. L'auteur est un **champ vide** pour les blocs produits par le serveur lui-même (genesis, résultat et relance de battle émis par le timer).
+* Le premier champ est le nom de la fonction, le deuxième le pseudo de l'auteur. L'auteur est le pseudo réservé **`SERVEUR`** (RM-07) pour les blocs produits par le serveur lui-même (genesis, résultat et relance de battle émis par le timer). Les actions d'un client n'ont jamais cet auteur.
 * Les champs suivants sont, dans l'ordre fixé par la colonne « format de `data` » du tableau ci-dessous, les paramètres propres à la fonction. Leur nombre est fixe pour chaque fonction : un paramètre absent est écrit comme un champ vide, jamais omis.
 * Les entiers sont écrits en décimal, sans zéro de tête ni espace.
 * Aucun champ ne peut contenir le séparateur `|` ni de caractère de contrôle (retour à la ligne compris). Ces caractères sont refusés à la saisie, si bien qu'**aucun échappement n'est nécessaire**.
 * La ligne complète ne dépasse pas **1023 octets UTF-8** (1024 octets terminateur compris en C). Le serveur sérialise l'action avant validation et refuse la demande si cette taille est dépassée ; aucune troncature n'est effectuée.
 * La même action donne toujours exactement la même chaîne, ce qui rend le hash reproductible lors de la vérification et du rejeu.
 
-**Forme normalisée d'un pays.** Pour comparer deux pays (fonction n°5), le serveur supprime les espaces de début et de fin, réduit les espaces multiples à un seul et ramène les lettres ASCII en minuscules. Les accents restent significatifs.
+**Forme normalisée d'un pays ou d'une ville.** Pour comparer deux pays (fonction n°5) ou deux villes (fonction n°9), le serveur supprime les espaces de début et de fin, réduit les espaces multiples à un seul et ramène les lettres ASCII en minuscules. Les accents restent significatifs.
 
 | # | fonction | auteur | format de `data` | effet sur la BDD (et sur l'état en RAM) |
 |---|---|---|---|---|
-| 0 | `GENESIS` | vide | `GENESIS\|` | rien |
-| 1 | `INSCRIPTION` | nouvel utilisateur | `INSCRIPTION\|pseudo` | `INSERT UTILISATEUR(pseudo=auteur, bloc_inscription=id_bloc)`. En fonctionnement normal, la ligne `COMPTE` est écrite dans la même transaction ; elle n'est jamais rejouée lors d'une reconstruction |
-| 2 | `CREATE_CARTE` | créateur | `CREATE_CARTE\|auteur\|id_carte\|titre\|ville\|pays\|description\|image_url\|credit_image` (`image_url` et `credit_image` vides s'il n'y a pas d'image) | `INSERT CARTE(id_carte, creator=auteur, owner=auteur, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
+| 0 | `GENESIS` | `SERVEUR` | `GENESIS\|SERVEUR\|difficulte` (nombre de zéros hexadécimaux exigés, 4 par défaut) | rien. La difficulté inscrite dans le genesis est celle que le minage et `chain_verify` utilisent pour toute la chaîne (RM-24) |
+| 2 | `CREATE_CARTE` | créateur | `CREATE_CARTE\|auteur\|id_carte\|titre\|ville\|pays\|description\|image_url\|credit_image` (`image_url` et `credit_image` vides s'il n'y a pas d'image) | `INSERT CARTE(id_carte, createur=auteur, proprietaire=auteur, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
 | 3 | `RECOMMANDER` | recommandeur | `RECOMMANDER\|auteur\|id_carte` | Carte `ACTIVE` et sans recommandation active de l'auteur (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=auteur, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
 | 4 | `REPUDIER` | recommandeur | `REPUDIER\|auteur\|id_carte` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=auteur AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
-| 5 | `LANCER_BATTLE` | initiateur | `LANCER_BATTLE\|auteur\|id_battle\|carte_a\|carte_b\|fin_prevue\|limite_egalites` | Conditions (sinon refus) : deux cartes `ACTIVE` et distinctes ; aucune des deux déjà dans une battle `EN_COURS` ; **même pays** pour les deux cartes (forme normalisée) ; **l'auteur est propriétaire courant d'une des deux cartes** ; **les deux cartes ont des propriétaires différents**. `INSERT BATTLE(id_battle, createur_battle=auteur, carte_a, carte_b, statut='EN_COURS', gagnant=NULL, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)`. `limite_egalites` (5 par défaut) est lue dans ce bloc par le timer et lors de la restauration : un changement du paramètre n'affecte que les battles suivantes |
+| 5 | `LANCER_BATTLE` | initiateur | `LANCER_BATTLE\|auteur\|id_battle\|carte_a\|carte_b\|fin_prevue\|limite_egalites` | Conditions (sinon refus) : deux cartes `ACTIVE` et distinctes ; aucune des deux déjà dans une battle `EN_COURS` ; **même pays** pour les deux cartes (forme normalisée) ; **l'auteur est propriétaire courant d'une des deux cartes** ; **les deux cartes ont des propriétaires différents**. `INSERT BATTLE(id_battle, createur_battle=auteur, carte_a, carte_b, statut='EN_COURS', type_fin=NULL, gagnant=NULL, id_battle_precedente=NULL, limite_egalites, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)`. `limite_egalites` (5 par défaut) est lue dans ce bloc par le timer et lors de la restauration : un changement du paramètre n'affecte que les battles suivantes |
 | 6 | `VOTER_BATTLE` | votant | `VOTER_BATTLE\|auteur\|id_battle\|id_carte` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de l'auteur (sinon refus). `INSERT VOTE(id_battle, pseudo=auteur, id_carte, bloc=id_bloc)` |
-| 7 | `RESULTAT_BATTLE` | vide (timer serveur) | `RESULTAT_BATTLE\|\|id_battle\|votes_a\|votes_b\|gagnant` (`gagnant` = id_carte, ou champ vide si égalité) | **Égalité** (`gagnant` vide) : `UPDATE BATTLE SET statut='EGALITE', bloc_resultat=id_bloc`. **Victoire ou tirage au sort** (`gagnant` renseigné ; la perdante est l'autre carte de la battle) : (a) `UPDATE BATTLE SET statut='TERMINEE', gagnant=..., bloc_resultat=id_bloc` ; (b) pour chaque recommandation active de la perdante dont l'auteur n'a **pas** déjà une recommandation active sur la gagnante : `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo, id_carte=gagnante, bloc_fin=NULL)` ; (c) `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (d) carte perdante : `UPDATE CARTE SET statut='ARCHIVEE', nb_recommandations=0` ; (e) `UPDATE AUTHENTIFICATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (f) carte gagnante : `nb_recommandations` recalculé comme le nombre de ses recommandations actives. Les recommandations transférées ne sont pas listées dans le bloc : elles se déduisent de l'état issu des blocs précédents, à l'identique lors du rejeu |
-| 8 | `RELANCER_BATTLE` | vide (timer serveur) | `RELANCER_BATTLE\|\|id_battle\|id_battle_precedente\|fin_prevue` | Suit un `RESULTAT_BATTLE` d'égalité. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b copiés depuis la précédente, statut='EN_COURS', fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle ligne `BATTLE`). Le nombre d'égalités consécutives se calcule en remontant les `id_battle_precedente` jusqu'au bloc `LANCER_BATTLE` d'origine, qui fournit `limite_egalites` |
-| 9 | `LEGITIMATION` | demandeur | `LEGITIMATION\|auteur\|id_carte` | Carte `ACTIVE` et légitimation inexistante (sinon refus). `INSERT LEGITIMATION(pseudo=auteur, id_carte, bloc=id_bloc)` (acceptation automatique) |
-| 10 | `REVENDICATION` | revendiquant | `REVENDICATION\|auteur\|id_carte` | Auteur légitimé pour la carte, carte `ACTIVE`, auteur différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=auteur, id_carte)`, puis `UPDATE CARTE SET owner=auteur` |
+| 7 | `RESULTAT_BATTLE` | `SERVEUR` (timer) | `RESULTAT_BATTLE\|SERVEUR\|id_battle\|type_fin\|id_gagnante\|id_perdante` (`type_fin` ∈ `VICTOIRE`, `TIRAGE_AU_SORT`, `EGALITE`, `ANNULATION` ; `id_gagnante` et `id_perdante` vides pour `EGALITE` et `ANNULATION`) | **Égalité ou annulation** : `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., bloc_resultat=id_bloc` ; les cartes restent `ACTIVE`. **Victoire ou tirage au sort** : (a) `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., gagnant=id_gagnante, bloc_resultat=id_bloc` ; (b) pour chaque recommandation active de la perdante dont l'auteur n'a **pas** déjà une recommandation active sur la gagnante : `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo, id_carte=gagnante, bloc_fin=NULL)` ; (c) `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (d) carte perdante : `UPDATE CARTE SET statut='ARCHIVEE', nb_recommandations=0` ; (e) `UPDATE AUTHENTIFICATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (f) carte gagnante : `nb_recommandations` recalculé comme le nombre de ses recommandations actives. Les décomptes de votes se déduisent des lignes `VOTE`. Les recommandations transférées ne sont pas listées dans le bloc : elles se déduisent de l'état issu des blocs précédents, à l'identique lors du rejeu |
+| 8 | `RELANCER_BATTLE` | `SERVEUR` (timer) | `RELANCER_BATTLE\|SERVEUR\|id_battle\|id_battle_precedente\|fin_prevue` | Suit un `RESULTAT_BATTLE` de type `EGALITE`. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b, limite_egalites copiés depuis la précédente, statut='EN_COURS', type_fin=NULL, id_battle_precedente, fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle battle, nouvel identifiant). Le nombre d'égalités se calcule en remontant les `id_battle_precedente` et en comptant les `RESULTAT_BATTLE` de type `EGALITE` ; `limite_egalites` vient de la battle d'origine |
+| 9 | `LEGITIMATION` | demandeur | `LEGITIMATION\|auteur\|id_carte` | Carte `ACTIVE`, légitimation inexistante et auteur **non légitimé pour une autre ville** (sinon refus) : un utilisateur n'est légitimé que pour un seul couple (`ville`, `pays`) en forme normalisée, mais peut l'être sur plusieurs cartes doublons de cette ville ; les légitimations sur des cartes `ARCHIVEE` ne comptent pas. `INSERT LEGITIMATION(pseudo=auteur, id_carte, bloc=id_bloc)` (acceptation automatique) |
+| 10 | `REVENDICATION` | revendiquant | `REVENDICATION\|auteur\|id_carte` | Auteur légitimé pour la carte, carte `ACTIVE` et **absente de toute battle `EN_COURS`**, auteur différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=auteur, id_carte)`, puis `UPDATE CARTE SET proprietaire=auteur` |
 | 11 | `AUTHENTIFICATION` | légitimé | `AUTHENTIFICATION\|auteur\|id_carte` | Carte `ACTIVE`, auteur légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=auteur, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
 | 12 | `DESACTIVER_CARTE` | propriétaire légitimé | `DESACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte **et légitimé** sur elle (ligne `LEGITIMATION` existante pour le couple auteur, carte) ; carte `ACTIVE` et absente de toute battle `EN_COURS`. `UPDATE CARTE SET statut='INACTIVE'`. Les recommandations actives, `nb_recommandations` et l'authentification ne changent pas |
+| 13 | `REACTIVER_CARTE` | propriétaire | `REACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte ; carte `INACTIVE` (déjà `ACTIVE` : refus ; `ARCHIVEE` : refus, statut définitif). `UPDATE CARTE SET statut='ACTIVE'` |
 
 ### 4.3 Vérification de la cohérence
 
-La vérification est une action minimale du sujet. Elle est assurée par la fonction `chain_verify(chaine, difficulte)` du Module Blockchain, qui parcourt une chaîne et renvoie un statut, l'`id_bloc` du premier bloc invalide et la nature de l'anomalie. Cette fonction ne fait ni réseau ni SQL, ce qui la rend directement testable. La difficulté vaut 4.
+La vérification est une action minimale du sujet. Elle est assurée par la fonction `chain_verify(chaine)` du Module Blockchain, qui parcourt une chaîne et renvoie un statut, l'`id_bloc` du premier bloc invalide et la nature de l'anomalie. Cette fonction ne fait ni réseau ni SQL, ce qui la rend directement testable. La difficulté n'est pas un paramètre extérieur : elle est lue dans le bloc genesis de la chaîne vérifiée (4 par défaut).
 
 Chaque bloc, genesis compris, subit les contrôles suivants, dans cet ordre :
 
 | Contrôle | Règle vérifiée | Code d'anomalie | Anomalie détectée |
 |---|---|---|---|
-| Genesis | bloc 0 avec `prev_hash` égal à 64 zéros | `GENESIS_INVALIDE` | chaîne tronquée ou remplacée |
+| Genesis | bloc 0 avec `prev_hash` égal à 64 zéros et une difficulté lisible dans `data` | `GENESIS_INVALIDE` | chaîne tronquée ou remplacée |
 | Continuité | `id_bloc` du bloc n égal à n | `INDEX_DISCONTINU` | bloc supprimé ou inséré |
 | Hash | hash recalculé sur la chaîne hachée (`id_bloc\|horodatage\|data\|prev_hash\|nonce`, section 4.1) égal au `hash` stocké | `HASH_INVALIDE` | **donnée modifiée frauduleusement** (`data`, `horodatage`, `nonce`...) |
 | Chaînage | `prev_hash` égal au `hash` du bloc précédent (blocs 1 et suivants) | `CHAINAGE_ROMPU` | bloc remplacé avec un hash recalculé |
-| Preuve de travail | `hash` commençant par 4 zéros hexadécimaux | `POW_INSUFFISANTE` | bloc forgé sans minage |
+| Preuve de travail | `hash` commençant par autant de zéros hexadécimaux que la difficulté du genesis (4 par défaut) | `POW_INSUFFISANTE` | bloc forgé sans minage |
 
 Le genesis est miné comme les autres blocs : son hash et sa preuve de travail sont donc contrôlés comme ceux des autres blocs.
 
@@ -434,7 +443,7 @@ Le genesis est miné comme les autres blocs : son hash et sa preuve de travail s
 ```mermaid
 flowchart TD
     A[Lecture de la configuration<br>IP, port, connexion PostgreSQL] --> B{Base accessible<br>et lisible ?}
-    B -->|Non| G[Mode sans persistance<br>nouvelle chaîne : genesis en RAM]
+    B -->|Non| G[Mode mémoire seule<br>nouvelle chaîne : genesis en RAM]
     B -->|Oui| C{Table blockchain<br>vide ?}
     C -->|Oui| D[Minage du genesis<br>et enregistrement en base]
     C -->|Non| E[Chargement des blocs<br>ORDER BY id_bloc]
