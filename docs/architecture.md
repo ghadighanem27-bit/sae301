@@ -248,224 +248,206 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
 ## 4. Modèle de la base de données
 
 ```mermaid
-    erDiagram
-        BLOCKCHAIN {
-            int index PK
-            bigint timestamp "epoch en ms"
-            text data "JSON tel que haché, auteur compris"
-            string prev_hash
-            bigint nonce
-            string hash "UNIQUE"
-        }
+erDiagram
+    BLOCKCHAIN {
+        int id_bloc PK
+        bigint horodatage
+        text data
+        char prev_hash "CHAR(64) NOT NULL, genesis = 64 zeros"
+        bigint nonce
+        char hash "CHAR(64) UNIQUE"
+    }
 
-        UTILISATEUR {
-            string pseudo PK
-            int bloc_inscription FK
-        }
+    UTILISATEUR {
+        string pseudo PK
+        int bloc_inscription FK
+    }
 
-        COMPTE {
-            string pseudo PK, FK
-            string hash_mdp
-            string sel
-        }
+    COMPTE {
+        string pseudo PK, FK
+        string hash_mdp
+        string sel
+    }
 
-        CARTE {
-            int id_carte PK
-            string creator FK
-            string owner FK
-            statut_carte statut
-            boolean authentifiee
-            string image_url "nullable, 200 car. max"
-            string ville
-            string pays
-            string description
-            int nb_recommandations
-            int bloc_creation FK
-        }
+    CARTE {
+        int id_carte PK
+        string creator FK
+        string owner FK
+        string titre
+        statut_carte statut
+        string image_url
+        string ville
+        string pays
+        string description
+        int nb_recommandations
+        int bloc_creation FK
+    }
 
-        BATTLE {
-            int id_battle PK
-            string createur_battle FK
-            int carte_a FK
-            int carte_b FK
-            int votes_a
-            int votes_b
-            statut_battle statut
-            int gagnant FK "nullable"
-            bigint fin_prevue "epoch en ms"
-            int bloc_debut FK
-            int bloc_resultat FK "nullable"
-        }
+    BATTLE {
+        int id_battle PK
+        string createur_battle FK
+        int carte_a FK
+        int carte_b FK
+        statut_battle statut
+        int gagnant FK
+        bigint fin_prevue
+        int bloc_debut FK
+        int bloc_resultat FK
+    }
 
-        LEGITIMATION {
-            string pseudo PK, FK
-            int id_carte PK, FK
-            int bloc FK
-        }
+    LEGITIMATION {
+        string pseudo PK, FK
+        int id_carte PK, FK
+        int bloc FK
+    }
 
-        REVENDICATION {
-            int bloc PK, FK
-            string pseudo FK
-            int id_carte FK
-            string ancien_owner FK
-        }
+    REVENDICATION {
+        int bloc PK, FK
+        string pseudo FK
+        int id_carte FK
+    }
 
-        AUTHENTIFICATION {
-            int id_carte PK, FK
-            string pseudo FK
-            int bloc FK
-            boolean valide
-        }
+    AUTHENTIFICATION {
+        int id_carte PK, FK
+        string pseudo FK
+        int bloc FK
+    }
 
-        RECOMMANDATION {
-            int bloc_creation PK, FK
-            string pseudo PK, FK
-            int id_carte PK, FK
-            origine_reco origine
-            boolean active
-            int bloc_fin FK "nullable"
-            motif_fin motif_fin "nullable"
-        }
+    RECOMMANDATION {
+        int bloc_creation PK, FK
+        string pseudo PK, FK
+        int id_carte PK, FK
+        origine_reco origine
+        int bloc_fin FK
+    }
 
-        VOTE {
-            int id_battle PK, FK
-            string pseudo PK, FK
-            int id_carte FK
-            int bloc FK
-        }
+    VOTE {
+        int id_battle PK, FK
+        string pseudo PK, FK
+        int id_carte FK
+        int bloc FK
+    }
 
-        %% Relations UTILISATEUR
-        BLOCKCHAIN ||--o| UTILISATEUR : "inscrit au (bloc_inscription)"
-        UTILISATEUR ||--o| COMPTE : "s'identifie avec"
+    %% Relations UTILISATEUR
+    BLOCKCHAIN ||--o| UTILISATEUR : "inscrit au (bloc_inscription)"
+    UTILISATEUR ||--o| COMPTE : "s'identifie avec"
 
-        %% Relations CARTE
-        UTILISATEUR ||--o{ CARTE : "crée (creator)"
-        UTILISATEUR ||--o{ CARTE : "possède (owner)"
-        BLOCKCHAIN ||--o{ CARTE : "enregistrée dans (bloc_creation)"
+    %% Relations CARTE
+    UTILISATEUR ||--o{ CARTE : "cree (creator)"
+    UTILISATEUR ||--o{ CARTE : "possede (owner)"
+    BLOCKCHAIN ||--o{ CARTE : "enregistree dans (bloc_creation)"
 
-        %% Relations BATTLE
-        UTILISATEUR ||--o{ BATTLE : "organise (createur_battle)"
-        CARTE ||--o{ BATTLE : "participe en tant que (carte_a)"
-        CARTE ||--o{ BATTLE : "participe en tant que (carte_b)"
-        CARTE |o--o{ BATTLE : "remporte (gagnant)"
-        BLOCKCHAIN ||--o{ BATTLE : "débute au (bloc_debut)"
-        BLOCKCHAIN |o--o{ BATTLE : "se termine au (bloc_resultat)"
+    %% Relations BATTLE
+    UTILISATEUR ||--o{ BATTLE : "organise (createur_battle)"
+    CARTE ||--o{ BATTLE : "participe en tant que (carte_a)"
+    CARTE ||--o{ BATTLE : "participe en tant que (carte_b)"
+    CARTE |o--o{ BATTLE : "remporte (gagnant)"
+    BLOCKCHAIN ||--o{ BATTLE : "debute au (bloc_debut)"
+    BLOCKCHAIN |o--o{ BATTLE : "se termine au (bloc_resultat)"
 
-        %% Relations LEGITIMATION
-        UTILISATEUR ||--o{ LEGITIMATION : "effectue"
-        CARTE ||--o{ LEGITIMATION : "concerne"
-        BLOCKCHAIN ||--o{ LEGITIMATION : "validée au (bloc)"
+    %% Relations LEGITIMATION
+    UTILISATEUR ||--o{ LEGITIMATION : "effectue"
+    CARTE ||--o{ LEGITIMATION : "concerne"
+    BLOCKCHAIN ||--o{ LEGITIMATION : "validee au (bloc)"
 
-        %% Relations REVENDICATION
-        UTILISATEUR ||--o{ REVENDICATION : "effectue"
-        CARTE ||--o{ REVENDICATION : "concerne"
-        BLOCKCHAIN ||--o| REVENDICATION : "validée au (bloc)"
+    %% Relations REVENDICATION
+    UTILISATEUR ||--o{ REVENDICATION : "effectue"
+    CARTE ||--o{ REVENDICATION : "concerne"
+    BLOCKCHAIN ||--o| REVENDICATION : "validee au (bloc)"
 
-        %% Relations AUTHENTIFICATION
-        UTILISATEUR ||--o{ AUTHENTIFICATION : "effectue"
-        CARTE ||--o| AUTHENTIFICATION : "concerne"
-        BLOCKCHAIN ||--o{ AUTHENTIFICATION : "validée au (bloc)"
+    %% Relations AUTHENTIFICATION
+    UTILISATEUR ||--o{ AUTHENTIFICATION : "effectue"
+    CARTE ||--o| AUTHENTIFICATION : "concerne"
+    BLOCKCHAIN ||--o{ AUTHENTIFICATION : "validee au (bloc)"
 
-        %% Relations RECOMMANDATION
-        UTILISATEUR ||--o{ RECOMMANDATION : "recommande"
-        CARTE ||--o{ RECOMMANDATION : "est recommandée"
-        BLOCKCHAIN ||--o{ RECOMMANDATION : "débute au (bloc_creation)"
-        BLOCKCHAIN |o--o{ RECOMMANDATION : "prend fin au (bloc_fin)"
+    %% Relations RECOMMANDATION
+    UTILISATEUR ||--o{ RECOMMANDATION : "recommande"
+    CARTE ||--o{ RECOMMANDATION : "est recommandee"
+    BLOCKCHAIN ||--o{ RECOMMANDATION : "debute au (bloc_creation)"
+    BLOCKCHAIN |o--o{ RECOMMANDATION : "prend fin au (bloc_fin)"
 
-        %% Relations VOTE
-        BATTLE ||--o{ VOTE : "reçoit"
-        UTILISATEUR ||--o{ VOTE : "soumet"
-        CARTE ||--o{ VOTE : "en faveur de (id_carte)"
-        BLOCKCHAIN ||--o{ VOTE : "enregistré au (bloc)"
+    %% Relations VOTE
+    BATTLE ||--o{ VOTE : "recoit"
+    UTILISATEUR ||--o{ VOTE : "soumet"
+    CARTE ||--o{ VOTE : "en faveur de (id_carte)"
+    BLOCKCHAIN ||--o{ VOTE : "enregistre au (bloc)"
 ```
 
 ### Schéma relationnel
 
-**BLOCKCHAIN** (<u>index</u>, timestamp, data, prev_hash, nonce, hash)
-- `timestamp` et `nonce` : `BIGINT`. Le timestamp est stocké en millisecondes depuis l'epoch, valeur identique à celle du `int64_t` C, sans conversion (un type `TIMESTAMP` modifierait la valeur relue et fausserait le hash)
-- `data` : `TEXT`, et non `JSONB`, car `JSONB` normalise les espaces et l'ordre des clés, ce qui changerait la chaîne hachée. L'auteur de l'action est contenu dans `data` (section 5.2) : la table n'a donc pas de colonne `author` et ne dépend d'aucune autre table, ce qui la rend autosuffisante
+**BLOCKCHAIN** (<u>id_bloc</u>, horodatage, data, prev_hash, nonce, hash)
+- `id_bloc` : `INT`
+- `horodatage` et `nonce` : `BIGINT`
+- `data` : `TEXT`
+- `prev_hash` et `hash` : `CHAR(64)`, `prev_hash` du bloc genesis = 64 zéros
 - `UNIQUE(hash)`
 
 **UTILISATEUR** (<u>pseudo</u>, #bloc_inscription)
-- `#bloc_inscription` référence `BLOCKCHAIN.index` (bloc `INSCRIPTION`)
-- `pseudo` : 32 octets maximum, non vide
+- `pseudo` : `VARCHAR(32)`
+- `#bloc_inscription` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 
 **COMPTE** (<u>#pseudo</u>, hash_mdp, sel)
 - `#pseudo` référence `UTILISATEUR.pseudo`
-- `hash_mdp` : SHA-256 du sel concaténé au mot de passe, en 64 caractères hexadécimaux ; `sel` : valeur aléatoire générée par le serveur à l'inscription
+- `hash_mdp` : hash du mot de passe salé (le sel est concaténé au mot de passe avant le hachage)
+- `sel` : valeur aléatoire générée par le serveur à l'inscription
 
-**CARTE** (<u>id_carte</u>, #creator, #owner, statut, authentifiee, image_url, ville, pays, description, nb_recommandations, #bloc_creation)
+**CARTE** (<u>id_carte</u>, #creator, #owner, titre, statut, image_url, ville, pays, description, nb_recommandations, #bloc_creation)
 - `#creator` référence `UTILISATEUR.pseudo`
-- `#owner` référence `UTILISATEUR.pseudo`
-- `#bloc_creation` référence `BLOCKCHAIN.index`
+- `#owner` référence `UTILISATEUR.pseudo` (égal à `creator` à la création)
+- `#bloc_creation` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 - `statut` ∈ statut_carte
-- `authentifiee` : badge « Vérifié », `false` à la création
-- `image_url` : TEXT nullable, URL `http(s)` de 200 caractères maximum (`CHECK (char_length(image_url) <= 200)`), validée par le serveur ; immuable après création, comme `ville`, `pays` et `description` (contrairement à `owner`, `statut`, `authentifiee` et `nb_recommandations`, qui évoluent avec les actions)
+- `id_carte` : `INT`
+- `titre`, `ville`, `pays` : `VARCHAR(100)` ; `description`, `image_url` : `TEXT`
+- `nb_recommandations`
+- `titre`, `image_url`, `ville`, `pays` et `description` sont immuables après création ; `owner`, `statut` et `nb_recommandations` évoluent avec les actions
 
-**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, votes_a, votes_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
+**BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
 - `#carte_a` référence `CARTE.id_carte`
 - `#carte_b` référence `CARTE.id_carte`
 - `#gagnant` référence `CARTE.id_carte` (nullable)
-- `#bloc_debut` référence `BLOCKCHAIN.index`
-- `#bloc_resultat` référence `BLOCKCHAIN.index` (nullable)
+- `#bloc_debut` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
+- `#bloc_resultat` référence `BLOCKCHAIN.id_bloc` (nullable), `UNIQUE`
 - `statut` ∈ statut_battle
-- `fin_prevue` : `BIGINT` en millisecondes depuis l'epoch, comme dans le bloc `LANCER_BATTLE`
-- `CHECK (carte_a <> carte_b)`
+- `fin_prevue` : `BIGINT`
 
 **LEGITIMATION** (<u>#pseudo, #id_carte</u>, #bloc)
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
-- `#bloc` référence `BLOCKCHAIN.index`
-- La clé interdit une seconde légitimation du même utilisateur pour la même carte (refus 409)
+- `#bloc` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 
-**REVENDICATION** (<u>#bloc</u>, #pseudo, #id_carte, #ancien_owner)
-- `#bloc` référence `BLOCKCHAIN.index`
-- `#pseudo` et `#ancien_owner` référencent `UTILISATEUR.pseudo`
-- `#id_carte` référence `CARTE.id_carte`
-- La clé est le bloc : une carte peut être revendiquée plusieurs fois au fil du temps (A, puis B, puis à nouveau A), chaque revendication formant une ligne d'historique
-
-**AUTHENTIFICATION** (<u>#id_carte</u>, #pseudo, #bloc, valide)
-- `#id_carte` référence `CARTE.id_carte`
-- `#pseudo` référence `UTILISATEUR.pseudo`
-- `#bloc` référence `BLOCKCHAIN.index`
-- Une carte n'est authentifiée qu'une fois (refus 409 ensuite) ; `valide` passe à `false` si la carte perd une battle
-
-**RECOMMANDATION** (<u>#bloc_creation, #pseudo, #id_carte</u>, origine, active, #bloc_fin, motif_fin)
-- `#bloc_creation` et `#bloc_fin` référencent `BLOCKCHAIN.index` (`bloc_fin` nullable)
+**REVENDICATION** (<u>#bloc</u>, #pseudo, #id_carte)
+- `#bloc` référence `BLOCKCHAIN.id_bloc`
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
-- `origine` ∈ origine_reco ; `motif_fin` ∈ motif_fin (nullable tant que la recommandation est active)
-- Index unique partiel `UNIQUE (pseudo, id_carte) WHERE active` : un utilisateur a au plus une recommandation active par carte, mais peut en avoir plusieurs inactives. Une recommandation répudiée puis redonnée crée donc une nouvelle ligne, sans collision avec l'ancienne qui reste dans l'historique
+
+**AUTHENTIFICATION** (<u>#id_carte</u>, #pseudo, #bloc)
+- `#id_carte` référence `CARTE.id_carte`
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#bloc` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
+
+**RECOMMANDATION** (<u>#bloc_creation, #pseudo, #id_carte</u>, #bloc_fin)
+- `#bloc_creation` référence `BLOCKCHAIN.id_bloc`
+- `#bloc_fin` référence `BLOCKCHAIN.id_bloc`
+- `#pseudo` référence `UTILISATEUR.pseudo`
+- `#id_carte` référence `CARTE.id_carte`
 
 **VOTE** (<u>#id_battle, #pseudo</u>, #id_carte, #bloc)
 - `#id_battle` référence `BATTLE.id_battle`
 - `#pseudo` référence `UTILISATEUR.pseudo`
 - `#id_carte` référence `CARTE.id_carte`
-- `#bloc` référence `BLOCKCHAIN.index`
-- `UNIQUE(id_battle, pseudo)`
-- `id_carte` doit valoir `BATTLE.carte_a` ou `BATTLE.carte_b` de la battle `id_battle`
+- `#bloc` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 
----
+### Énumérations
 
-### Domaines (énumérations)
+**statut_carte** : état d'une carte
+- `ACTIVE` : carte visible, recommandable, engageable en battle, légitimable et revendicable (valeur à la création)
+- `ARCHIVEE` : carte ayant perdu une battle ; elle perd ses recommandations actives et ne peut plus être recommandée, engagée en battle, légitimée ni revendiquée ; son historique reste dans la blockchain
 
-- **statut_carte** = {active, inactive, archivee}
-- **statut_battle** = {en_cours, terminee}
-- **origine_reco** = {directe, transfert}
-- **motif_fin** = {repudiation, transfert}
-
-### Cohérence entre la blockchain et l'état courant
-
-La table `blockchain` est la référence. Les tables `utilisateur`, `carte`, `recommandation`, `battle`, `vote`, `legitimation`, `revendication` et `authentification` sont des données dérivées : chacune de leurs lignes résulte de l'application d'un ou plusieurs blocs, selon la colonne « effet sur la BDD » du tableau de la section 5.2. Chaque fonction d'application est écrite une seule fois et sert à la fois en fonctionnement normal et lors d'une reconstruction, ce qui garantit que les deux produisent le même état.
-
-* **Écriture atomique :** pour chaque action validée, l'insertion du bloc et la mise à jour de l'état courant sont exécutées dans une même transaction (`BEGIN` ... `COMMIT`), par un seul appel au Module Persistance (section 2.1). En cas d'échec, un `ROLLBACK` annule l'ensemble : la base ne contient jamais un bloc sans ses effets, ni des effets sans leur bloc.
-* **Contrôle :** au démarrage et sur la commande `verify`, le serveur vérifie la chaîne, puis compare les tables dérivées à l'état reconstruit en RAM (section 5.4).
-* **Reconstruction :** en cas de perte ou d'incohérence, les tables dérivées sont vidées puis reconstruites en rejouant les blocs dans l'ordre, dans une seule transaction (commande `rebuild`, ou automatiquement au démarrage). En cas de désaccord entre la blockchain et l'état courant, la blockchain fait toujours foi.
-
-**La table `compte`, hors de la blockchain**
-
-> Le sujet ne demande pas de comptes protégés par mot de passe : c'est une extension du groupe. Elle empêche qu'un client se connecte sous le pseudo d'un autre et agisse en son nom, alors que l'auteur de chaque action est inscrit de façon définitive dans la blockchain. L'existence d'un utilisateur, elle, est tracée par un bloc `INSCRIPTION` : la table `utilisateur` est donc reconstructible, et toutes les références à un pseudo dans les tables dérivées le sont aussi. En revanche, l'empreinte du mot de passe n'est jamais placée dans la blockchain, car celle-ci ne peut être ni modifiée ni effacée : un changement de mot de passe deviendrait impossible et l'empreinte resterait exposée indéfiniment. La table `compte` n'est donc pas reconstruite. Si elle était perdue, les pseudos existeraient toujours et les mots de passe seraient réinitialisés par une procédure d'administration sur la console du serveur, hors protocole client.
+**statut_battle** : état d'une battle
+- `EN_COURS` : vote ouvert pendant le timer de 5 minutes (valeur au lancement)
+- `EGALITE` : timer écoulé avec autant de votes pour chaque carte ; la battle est close sans gagnant et une nouvelle ligne `BATTLE` est créée pour la relance
+- `TERMINEE` : un gagnant est désigné (`gagnant` renseigné et `bloc_resultat` renseigné)
 
 ## 5. Structure de la blockchain : format des blocs et du champ `data`
 
