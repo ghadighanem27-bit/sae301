@@ -276,43 +276,43 @@ Toute demande refusée reçoit une réponse `ERROR|code|message` et n'est pas in
  
 | Cas | Code | Message |
 |---|---|---|
-| Séparateur `\|` manquant ou mal placé | 400 | Syntaxe invalide |
-| Commande inconnue | 400 | Commande inconnue |
-| Nombre d'arguments incorrect | 400 | Arguments manquants |
+| Séparateur `\|` manquant ou mal placé | 394 | Syntaxe invalide |
+| Commande inconnue | 394 | Commande inconnue |
+| Nombre d'arguments incorrect | 394 | Arguments manquants |
  
 ### Erreurs de session et de connexion
  
 | Cas | Code | Message |
 |---|---|---|
-| Action demandée avant la connexion | 401 | Connexion requise |
-| Pseudo ou mot de passe incorrect | 401 | Identifiants invalides |
-| Pseudo ou mot de passe d'inscription non conforme (RM-07) | 422 | Données invalides |
-| Inscription avec un pseudo existant | 409 | Pseudo déjà utilisé |
-| Pseudo déjà connecté | 409 | Utilisateur déjà connecté |
-| Socket non authentifiée au bout de 60 s | 408 | Délai dépassé |
-| Nombre maximal de connexions atteint | 503 | Serveur complet |
+| Action demandée avant la connexion | 397 | Connexion requise |
+| Pseudo ou mot de passe incorrect | 398 | Identifiants invalides |
+| Pseudo ou mot de passe d'inscription non conforme (RM-07) | 399 | Données invalides |
+| Inscription avec un pseudo existant | 400 | Pseudo déjà utilisé |
+| Pseudo déjà connecté | 400 | Utilisateur déjà connecté |
+| Socket non authentifiée au bout de 60 s | 402 | Délai dépassé |
+| Nombre maximal de connexions atteint | 403 | Serveur complet |
  
 ### Erreurs métier (règles non respectées)
  
 | Cas | Code | Message |
 |---|---|---|
 | Carte inexistante | 404 | Carte introuvable |
-| Battle inexistante | 405 | Battle introuvable |
+| Battle inexistante | 404 | Battle introuvable |
 | Champ obligatoire absent ou vide, trop long, URL invalide, crédit d'image manquant ou sans image, caractère interdit, UTF-8 invalide ou taille sérialisée supérieure à 1023 octets (RM-01) | 406 | Données invalides |
 | Action sur une carte `INACTIVE` (hors répudiation et réactivation) | 407 | Carte non active |
-| Action sur une carte `ARCHIVEE` | 408 | Carte archivée |
-| Réactivation d'une carte déjà `ACTIVE` | 409 | Carte déjà active |
+| Action sur une carte `ARCHIVEE` | 407 | Carte archivée |
+| Réactivation d'une carte déjà `ACTIVE` | 407 | Carte déjà active |
 | Action non autorisée (droits insuffisants, réactivation par un non-propriétaire) | 410 | Action refusée |
 | Légitimation requise (revendication, authentification, inactivation) | 411 | Non légitimé pour cette carte |
 | Recommandation déjà active | 412 | Déjà recommandée |
-| Répudiation d'une recommandation inexistante ou inactive | 413 | Aucune recommandation à répudier |
-| Légitimation déjà accordée sur cette carte | 414 | Déjà légitimé |
+| Répudiation d'une recommandation inexistante ou inactive | 412 | Aucune recommandation à répudier |
+| Légitimation déjà accordée sur cette carte | 412 | Déjà légitimé |
 | Légitimation alors que l'utilisateur est légitimé pour une autre ville (RM-19) | 415 | Légitimé pour une autre ville |
-| Carte déjà authentifiée | 416 | Déjà authentifiée |
-| Revendication d'une carte déjà possédée | 417 | Déjà propriétaire |
+| Carte déjà authentifiée | 412 | Déjà authentifiée |
+| Revendication d'une carte déjà possédée | 412 | Déjà propriétaire |
 | Carte engagée dans une battle en cours (lancement, revendication, désactivation) | 418 | Battle déjà en cours |
 | Battle lancée par un non-propriétaire des deux cartes | 419 | Action refusée |
-| Battle entre une carte et elle-même, deux cartes du même propriétaire ou deux cartes de pays différents | 419 | Cartes non éligibles |
+| Battle entre une carte et elle-même, deux cartes du même propriétaire | 419 | Cartes non éligibles |
 | Vote par un propriétaire d'une carte engagée | 420 | Vote interdit |
 | Vote pour une carte qui n'est pas dans la battle | 421 | Carte hors battle |
 | Vote double dans une même manche | 422 | Vote déjà enregistré |
@@ -323,18 +323,18 @@ Toute demande refusée reçoit une réponse `ERROR|code|message` et n'est pas in
 | Cas | Code | Message |
 |---|---|---|
 | Coupure de connexion | (fermeture de la socket) | Détectée par le client (`onConnexionPerdue`) et par le serveur (RM-27) |
-| Base de données indisponible lors d'une action à inscrire (RM-26) | 500 | Erreur interne |
-| Erreur interne du serveur | 500 | Erreur interne |
+| Base de données indisponible lors d'une action à inscrire (RM-26) | 424 | Erreur interne |
+| Erreur interne du serveur | 425 | Erreur interne |
  
 **RM-29 - Ordre des contrôles.** Lorsqu'une demande enfreint plusieurs règles, le serveur répond avec la **première** erreur de cet ordre :
-1. syntaxe (400) ;
-2. session et connexion (401) ;
-3. validité des données (422, « Données invalides ») ;
+1. syntaxe (394) ;
+2. session et connexion (397, 398, 399, 400, 402, 403) ;
+3. validité des données (406) ;
 4. existence des objets (404) ;
-5. droits et légitimité (403) ;
-6. statut et éligibilité (422 : « Carte non active », « Carte archivée », « Cartes non éligibles », « Carte hors battle ») ;
-7. conflits d'état (409) ;
-8. inscription (500) : n'est atteinte que si la demande aurait été validée.
+5. droits et légitimité (410, 411, 415) ;
+6. statut et éligibilité (407, 418, 419, 420, 421, 423) ;
+7. conflits d'état (412, 422) ;
+8. inscription (424) : n'est atteinte que si la demande aurait été validée.
  
 Cette liste couvre les cas les plus représentatifs, elle n'est pas exhaustive et sera complétée en phase 2 au fil de l'implémentation.
  
