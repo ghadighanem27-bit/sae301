@@ -537,4 +537,4 @@ Les cas 5, 23 et 27 renvoient en partie vers d'autres documents : ce n'est pas u
 | Gestion des égalités | Battle close avec `EGALITE`, puis nouvelle battle par `RELANCER_BATTLE` tant que la limite n'est pas atteinte | RM-16, RM-23 |
 | Limitation du nombre de cartes (facultative) | Aucune limite | RM-05 |
 | Durée d'une battle | 60 secondes | RM-16 |
-| Nombre maximal d'égalités | 5 | RM-16 |
+| Nombre maximal d'égalités | 5 | RM-16 
