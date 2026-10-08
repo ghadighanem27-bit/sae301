@@ -20,7 +20,7 @@ Groupe K
 | Simon ROSA | @rs505899 | Client JavaFX : contrôleurs, couche NetworkClient, tests unitaires |
 | Gabriel BOURDAS | @bg505451 | Client JavaFX : modèle, intégration graphique, protocole applicatif, diagrammes de séquence |
 
-Le détail des responsabilités et les modalités de collaboration sont dans [`docs/projet/roles.md`](./docs/projet/roles.md).
+Le détail des responsabilités et les modalités de collaboration sont dans [`docs/roles.md`](./docs/roles.md).
 
 ## Technologies
 
@@ -39,14 +39,14 @@ Le détail des responsabilités et les modalités de collaboration sont dans [`d
 
 Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs), dont l'index est [`docs/README.md`](./docs/README.md) :
 
-- [Rôles](./docs/projet/roles.md) : répartition des rôles et organisation de l'équipe
-- [Architecture](./docs/conception/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration, arrêt propre et arborescence cible
-- [Client](./docs/conception/client.md) : architecture du client Java/JavaFX
-- [Socket](./docs/conception/socket.md) : protocole de communication et gestion des erreurs
-- [Règles métier](./docs/metier/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
-- [Cas d'utilisation](./docs/metier/cas-dutilisation.md) : décisions du groupe sur les cas d'utilisation
-- [Diagramme de séquence](./docs/conception/diagramme-sequence.md) : traitement d'une requête via sockets
-- [Présentation](./docs/projet/presentation.md) : support de présentation
+- [Rôles](./docs/roles.md) : répartition des rôles et organisation de l'équipe
+- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration, arrêt propre et arborescence cible
+- [Client](./docs/client.md) : architecture du client Java/JavaFX
+- [Socket](./docs/socket.md) : protocole de communication et gestion des erreurs
+- [Règles métier](./docs/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
+- [Cas d'utilisation](./docs/cas-dutilisation.md) : décisions du groupe sur les cas d'utilisation
+- [Diagramme de séquence](./docs/diagramme-sequence.md) : traitement d'une requête via sockets
+- [Présentation](./docs/presentation.md) : support de présentation
 - [Charte graphique](./docs/charte-graphique/charte-graphique-villes.pdf) : identité visuelle
 - [Maquettes](./docs/maquettage) : écrans du client
 
@@ -56,17 +56,14 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
     ├── README.md
     └── docs/
         ├── README.md
-        ├── projet/
-        │   ├── presentation.md
-        │   └── roles.md
-        ├── metier/
-        │   ├── cas-dutilisation.md
-        │   └── regles-metier.md
-        ├── conception/
-        │   ├── architecture.md
-        │   ├── client.md
-        │   ├── diagramme-sequence.md
-        │   └── socket.md
+        ├── architecture.md
+        ├── cas-dutilisation.md
+        ├── client.md
+        ├── diagramme-sequence.md
+        ├── presentation.md
+        ├── regles-metier.md
+        ├── roles.md
+        ├── socket.md
         ├── charte-graphique/
         │   └── charte-graphique-villes.pdf
         └── maquettage/
