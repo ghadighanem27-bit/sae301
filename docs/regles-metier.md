@@ -44,13 +44,13 @@ Pour une battle, la durée configurée sert à calculer `fin_prevue` au moment d
 
 **RM-01 - Objet représenté et contenu d'une carte.** Une carte représente une ville.
 
-| Champ | Obligatoire | Contrainte *(paramètre)* |
+| Champ | Obligatoire | Contrainte |
 |---|---|---|
 | `titre` | oui | 60 caractères maximum, non vide |
 | `ville` (nom de la ville) | oui | 60 caractères maximum, non vide |
 | `pays` | oui | 60 caractères maximum, non vide |
 | `description` | oui | 400 caractères maximum, non vide |
-| `image` | non | URL `http(s)`, 200 caractères maximum |
+| `image_url` | non | URL `http(s)`, 200 caractères maximum |
 | `credit_image` | oui si `image` est renseignée, interdit sinon | 100 caractères maximum |
 
 * Les limites par champ sont exprimées en **caractères** : le client les applique pour guider la saisie. « Non vide » s'entend après suppression des espaces de début et de fin.
@@ -300,7 +300,7 @@ Dans le cadre de la SAÉ, ces processus sont **simulés** : aucune vérification
 
 | Action | Fonction du bloc | Auteur | Paramètres dans `data` |
 |---|---|---|---|
-| Création de carte | `CREATE_CARTE` | créateur | identifiant de la carte, `titre`, `ville`, `pays`, `description`, `image`, `credit_image` |
+| Création de carte | `CREATE_CARTE` | créateur | identifiant de la carte, `titre`, `ville`, `pays`, `description`, `image_url`, `credit_image` |
 | Recommandation | `RECOMMANDER` | recommandeur | carte |
 | Répudiation | `REPUDIER` | recommandeur | carte |
 | Lancement de battle | `LANCER_BATTLE` | demandeur | identifiant de la battle, les deux cartes, `fin_prevue`, limite d'égalités |
@@ -395,7 +395,6 @@ Les codes d'erreur utilisent un **jeu unique et cohérent** :
 | **409** | Conflit d'état | Tous les cas « déjà… », battle en cours, battle terminée, pseudo utilisé, déjà connecté, légitimé pour une autre ville, carte déjà active |
 | **422** | Données / éligibilité | Données invalides, carte non active, carte archivée, cartes non éligibles ou carte hors battle |
 | **500** | Erreur interne | Erreur interne du serveur ou base indisponible lors d'une action à inscrire |
-| **503** | Service indisponible | Serveur complet ou service temporairement indisponible |
 
 ### Erreurs de protocole
 
@@ -456,13 +455,12 @@ Les codes d'erreur utilisent un **jeu unique et cohérent** :
 
 1. syntaxe et commande (400) ;
 2. connexion et identifiants (401) ;
-3. autorisation (403) ;
+3. données (422) ;
 4. existence des objets (404) ;
-5. délai (408), lorsqu'il s'applique avant tout autre contrôle ;
-6. conflits d'état (409) ;
-7. données et éligibilité (422) ;
+5. autorisation (403) ;
+6. éligibilité (422)
+7. conflits d'état (409) ;
 8. inscription et erreurs internes (500) ;
-9. indisponibilité du service (503), lorsqu'elle empêche le traitement.
 
 La validation d'une demande ne garantit donc pas qu'elle sera inscrite : une erreur de base ou une autre erreur interne peut encore survenir lors de l'étape d'inscription.
 
