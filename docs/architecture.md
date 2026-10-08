@@ -79,7 +79,7 @@ Le flux de traitement de l'application s'organise selon des modules à responsab
 
 **Pourquoi un état courant en RAM**
 
-> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner même lorsque PostgreSQL est indisponible (cas d'utilisation 2 et 25). Il correspond aussi directement à la restauration demandée par le sujet (cas 7 et 22) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 5.4).
+> Le Contrôleur valide les actions sur l'état en RAM plutôt qu'en interrogeant PostgreSQL. Ce choix rend la validation rapide et indépendante de la base, ce qui permet au serveur de fonctionner même lorsque PostgreSQL est indisponible (UC02 et UC17). Il correspond aussi directement à la restauration demandée par le sujet (UC06 et UC18) : l'état est obtenu en parcourant la blockchain. Les tables d'état de PostgreSQL en sont la copie persistée : elles rendent le contenu de la base lisible pendant la démonstration et permettent de détecter une altération des données dérivées (section 5.4).
 
 **La séparation stricte en Modules (Réseau, Parser, Contrôleur)**
 
@@ -99,14 +99,14 @@ Le serveur est **multi-thread** (threads POSIX, `pthread`), et non multi-process
 |---|---|---|
 | Principal | 1 | Boucle `accept()` avec `poll()` (délai d'une seconde pour tester le drapeau d'arrêt), contrôle du nombre de clients, création d'un thread par client accepté. |
 | Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 6.3), `verify` et `rebuild` (section 5.4). |
-| Timer des battles | 1 | Se réveille chaque seconde et clôt les battles dont la fin prévue est dépassée, en produisant le bloc `RESULTAT_BATTLE`. |
+| Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : la carte qui a le plus de votes gagne ; en cas d'égalité avec au moins un vote, la battle est relancée pour une nouvelle période de 60 secondes ; après 5 égalités consécutives, un tirage au sort désigne la gagnante ; sans aucun vote, la battle est annulée. Chaque issue produit un bloc. |
 | Client | 1 par client connecté | Lit les requêtes de son client, les fait traiter, envoie les réponses. |
 
 Avec N clients connectés, le serveur compte donc **N + 3 threads**. Lors de la démonstration, ce nombre se vérifie avec `ps -T -p <pid>` ou `ls /proc/<pid>/task | wc -l`.
 
 **Nombre maximal de clients**
 
-> La limite est fixée à `MAX_CLIENTS = 100` (valeur reprise de `socket.md`). Le compteur des clients connectés est protégé par `clients_mutex`. Lorsque la limite est atteinte, le thread principal accepte la connexion, envoie `ERROR|503|Serveur complet` puis la ferme aussitôt : le client reçoit un refus explicite au lieu d'une attente indéfinie. La place est libérée à la déconnexion d'un client.
+> La limite est fixée à `MAX_CLIENTS = 20` utilisateurs connectés simultanément (UC05). Le compteur des clients connectés est protégé par `clients_mutex`. Lorsque la limite est atteinte, le thread principal accepte la connexion, envoie `ERROR|503|Serveur complet` puis la ferme aussitôt : le client reçoit un refus explicite au lieu d'une attente indéfinie. La place est libérée à la déconnexion d'un client.
 
 **Verrous**
 
@@ -114,18 +114,22 @@ Avec N clients connectés, le serveur compte donc **N + 3 threads**. Lors de la 
 |---|---|---|
 | `chain_mutex` | `pthread_mutex_t` | Tout le traitement d'une écriture : validation, minage, transaction SQL, ajout du bloc. Un seul bloc est produit à la fois, ce qui garantit que chaque `prev_hash` désigne bien le dernier bloc. La connexion libpq n'est utilisée que sous ce verrou. |
 | `state_lock` | `pthread_rwlock_t` | L'état en RAM. Lecture partagée pour les consultations (`GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS`) ; écriture exclusive pendant la seule application d'un bloc à l'état, qui dure quelques microsecondes. |
-| `clients_mutex` | `pthread_mutex_t` | La table des clients connectés (socket, pseudo, thread) et leur nombre. |
+| `clients_mutex` | `pthread_mutex_t` | La table des clients connectés (socket, pseudo, thread), leur nombre et l'indicateur `connecte` des utilisateurs. |
 | `send_mutex` | `pthread_mutex_t`, un par client | Les écritures sur la socket d'un client, pour que sa réponse et les messages poussés par d'autres threads ne s'entremêlent pas. |
 
 Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`, puis `clients_mutex`, puis `send_mutex`. Aucun thread ne les prend dans l'ordre inverse, ce qui exclut l'interblocage. La validation lit l'état sans prendre `state_lock`, car seul un thread détenant `chain_mutex` peut le modifier.
 
 **Minage et équité entre clients**
 
-> Le minage est effectué sous `chain_mutex`, car le bloc à miner dépend du hash du dernier bloc. Avec une difficulté de 4, il faut en moyenne 16⁴ = 65 536 essais, soit quelques dizaines de millisecondes en C avec OpenSSL. Pendant ce temps, seules les autres écritures attendent ; l'acceptation des connexions, les consultations et la lecture des requêtes des autres clients continuent. Le calcul cryptographique d'un client ne bloque donc pas le serveur pour les autres (cas d'utilisation 9).
+> Le minage est effectué sous `chain_mutex`, car le bloc à miner dépend du hash du dernier bloc. Avec une difficulté de 4, il faut en moyenne 16⁴ = 65 536 essais, soit quelques dizaines de millisecondes en C avec OpenSSL. Pendant ce temps, seules les autres écritures attendent ; l'acceptation des connexions, les consultations et la lecture des requêtes des autres clients continuent. Le calcul cryptographique d'un client ne bloque donc pas le serveur pour les autres (UC19).
 
 **Messages poussés**
 
 > Après une écriture réussie, le thread qui l'a réalisée relâche `chain_mutex`, puis diffuse les messages d'état (`CARD`, `REC`, `BATTLE`, `USER`, `ACTION`, voir `client.md` §3.1) : il copie la liste des sockets sous `clients_mutex`, puis écrit sur chaque socket sous son `send_mutex`. Le thread timer diffuse de la même façon le résultat d'une battle et le temps restant.
+
+**Déconnexion d'un client (UC17)**
+
+> Le thread du client détecte la déconnexion, volontaire ou due à une coupure réseau (lecture qui renvoie 0 ou une erreur). Il libère alors la socket et les ressources associées : l'entrée de la table des clients est retirée sous `clients_mutex`, ce qui libère une place (UC05), l'utilisateur est marqué comme déconnecté (`connecte = 0`) et un message poussé `USER` en informe les autres clients. Toutes les actions acceptées avant la déconnexion sont déjà inscrites dans la blockchain et sauvegardées en base si elle est disponible. **Règle d'absence :** une action qui nécessite l'intervention d'un utilisateur déconnecté est refusée par `ERROR|410|Utilisateur indisponible` ; les votes déjà émis par cet utilisateur restent valables et une battle en cours continue normalement, le timer ne dépendant d'aucun client.
 
 ## 3. Organisation des structures de données en mémoire (RAM)
 
@@ -155,13 +159,13 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
             +Battle* battles
             +Vote* votes
             +Legitimation* legitimations
+            +Revendication* revendications
+            +Authentification* authentifications
             +pthread_rwlock_t state_lock
         }
 
         class Utilisateur {
             +char pseudo[33]
-            +char hash_mdp[65]
-            +char sel[33]
             +int connecte
         }
 
@@ -194,6 +198,7 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
             +int64_t fin_prevue
             +StatutBattle statut
             +int gagnant
+            +int nb_egalites
         }
 
         class Vote {
@@ -205,6 +210,18 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
         class Legitimation {
             +char pseudo[33]
             +int id_carte
+        }
+
+        class Revendication {
+            +int id_carte
+            +char pseudo[33]
+            +char ancien_owner[33]
+        }
+
+        class Authentification {
+            +int id_carte
+            +char pseudo[33]
+            +int valide
         }
 
         class ClientConnecte {
@@ -222,12 +239,20 @@ Les verrous sont toujours pris dans cet ordre : `chain_mutex`, puis `state_lock`
         EtatPlateforme "1" *-- "0..*" Battle
         EtatPlateforme "1" *-- "0..*" Vote
         EtatPlateforme "1" *-- "0..*" Legitimation
+        EtatPlateforme "1" *-- "0..*" Revendication
+        EtatPlateforme "1" *-- "0..*" Authentification
 ```
 
 * **Structure Bloc :** Représente une action validée unique, conformément au cahier des charges (une action = un bloc). Elle regroupe son identifiant (`index`), son horodatage en millisecondes depuis l'epoch (`timestamp`), la charge utile décrivant l'action, auteur compris (`data`, section 5.2), l'empreinte du bloc précédent (`prev_hash`), la preuve de travail (`nonce`), son empreinte propre (`hash`) et un pointeur vers le bloc suivant. Le pointeur `suivant` n'entre pas dans le calcul du hash.
 * **Structure Blockchain :** Gestionnaire en RAM qui conserve les pointeurs vers la tête (`premier_bloc`, le bloc genesis) et la queue (`dernier_bloc`) de la liste chaînée, la taille totale de la chaîne et la difficulté de la preuve de travail. La difficulté vaut `4` (constante `DIFFICULTE`), valeur retenue par le groupe dans la fourchette de 3 ou 4 zéros indiquée par le sujet.
-* **Structure EtatPlateforme :** Variable globale unique contenant l'état courant, sous forme de tableaux dynamiques (`realloc`) de structures. Les revendications et authentifications ne sont pas conservées sous forme de liste en RAM, car leur effet utile à la validation est déjà porté par `Carte.proprietaire` et `Carte.authentifiee` ; leur historique reste dans la blockchain et dans les tables de la base.
+* **Structure EtatPlateforme :** Variable globale unique contenant l'état courant, sous forme de tableaux dynamiques (`realloc`) de structures. Les légitimations, revendications et authentifications y sont conservées elles aussi : elles sont nécessaires à la reconstitution du contexte d'un utilisateur (UC06), à la restauration (UC18) et à l'affichage des cartes authentifiées et revendiquées (UC10). La validation s'appuie sur `Carte.proprietaire` et `Carte.authentifiee`.
+* **Structure Utilisateur :** pseudo et indicateur `connecte`, mis à jour à la connexion et à la déconnexion (UC17). Il n'y a ni mot de passe ni compte : le pseudo saisi à la connexion identifie l'utilisateur (UC05).
+* **Structure Battle :** deux cartes distinctes (`carte_a`, `carte_b`), les scores, `fin_prevue` (60 secondes après le lancement, ou après chaque relance), `nb_egalites` (égalités consécutives, le tirage au sort intervient à la cinquième) et un statut `en_cours`, `terminee` ou `annulee`. `gagnant` n'est renseigné qu'à la fin (UC11 à UC13).
 * **Structure ClientConnecte :** Entrée de la table des clients connectés (au plus `MAX_CLIENTS`), protégée par `clients_mutex`. Le pseudo est renseigné après un `LOGIN` accepté.
+
+**Valeurs des cartes et des utilisateurs**
+
+> La valeur d'une carte est son nombre de recommandations actives (`Carte.nb_recommandations`). La valeur d'un utilisateur n'est pas stockée : le serveur la calcule à la demande, comme la somme des valeurs des cartes qu'il possède plus les recommandations reçues (UC10).
 
 **Structure de contrôle en O(1)**
 
@@ -588,17 +613,17 @@ flowchart TD
     K --> L[Ouverture de la socket d'écoute<br>boucle accept]
 ```
 
-Le démarrage suit les cas d'utilisation 1, 2 et 22 :
+Le démarrage suit les cas UC01, UC02 et UC18 :
 
 1. **Configuration :** lecture de l'adresse IP, du port d'écoute et des paramètres de connexion PostgreSQL, initialisation des verrous.
 2. **Recherche de la sauvegarde :** connexion à PostgreSQL. Si la table `blockchain` est vide, le serveur mine le bloc genesis et l'enregistre. Sinon, il charge les blocs dans l'ordre des index et reconstruit la liste chaînée.
 3. **Vérification :** `chain_verify()` contrôle la chaîne chargée (section 5.4). Si elle est invalide, le serveur affiche l'index et la nature de l'anomalie, puis s'arrête avec le code 2 : restaurer un contexte à partir d'une chaîne falsifiée propagerait la fraude. L'équipe décide alors de la suite.
 4. **Restauration :** les blocs sont rejoués dans l'ordre sur un état vide, avec les règles de la section 5.2. On obtient les cartes actives, inactives et archivées, les propriétaires courants, les recommandations actives et répudiées, les valeurs, les battles, les légitimations, revendications et authentifications.
 5. **Contrôle de l'état persisté :** les tables dérivées sont comparées à l'état en RAM ; en cas d'écart, elles sont reconstruites depuis la chaîne, qui fait foi.
-6. **Reprise des battles :** le thread timer démarre et clôt aussitôt, par un bloc `RESULTAT_BATTLE`, les battles dont la fin prévue est passée pendant l'arrêt du serveur. Les autres reprennent avec leur temps restant.
-7. **Ouverture aux clients :** création de la socket d'écoute et entrée dans la boucle `accept()`.
+6. **Reprise des battles :** le thread timer démarre et traite aussitôt, selon les règles de UC13, les battles dont la fin prévue est passée pendant l'arrêt du serveur. Les autres reprennent avec leur temps restant.
+7. **Ouverture aux clients :** création de la socket d'écoute et entrée dans la boucle `accept()`. Si la socket ne peut pas être ouverte (port déjà utilisé), le serveur affiche l'erreur et s'arrête sans démarrer (UC01).
 
-**Contexte d'un utilisateur connecté (cas d'utilisation 7)**
+**Contexte d'un utilisateur connecté (UC06)**
 
 > Après un `LOGIN` accepté, la requête `GET_CONTEXT` renvoie le contexte de l'utilisateur : cartes créées et possédées, recommandations données et reçues, battles en cours ou terminées, légitimations, revendications et authentifications associées. Le serveur l'extrait de l'état en RAM en filtrant sur le pseudo, sous `state_lock` en lecture. Cet état étant exactement le résultat du parcours de la blockchain, le contexte est identique à celui qu'on obtiendrait en la reparcourant à chaque connexion, sans en avoir le coût. Un utilisateur sans aucune donnée reçoit un contexte vide.
 
@@ -610,7 +635,7 @@ Le démarrage suit les cas d'utilisation 1, 2 et 22 :
 
 ### 6.3 Arrêt propre du serveur
 
-Le cahier des charges (§6, action minimale n°10 et cas d'utilisation 27) exige « un moyen d'arrêter le serveur et de libérer les ressources utilisées ». La démonstration de la Phase 4 en dépend (« arrêt du serveur », puis « redémarrage à chaud » et restauration du contexte). Cette section décrit le déclencheur de l'arrêt et la séquence de libération des ressources.
+Le cahier des charges (§6, cas d'utilisation 10 et 27 du sujet, repris par UC04) exige « un moyen d'arrêter le serveur et de libérer les ressources utilisées ». La démonstration de la Phase 4 en dépend (« arrêt du serveur », puis « redémarrage à chaud » et restauration du contexte). Cette section décrit le déclencheur de l'arrêt et la séquence de libération des ressources.
 
 ```mermaid
 sequenceDiagram
@@ -654,7 +679,7 @@ Une fois le drapeau levé, le thread principal exécute les étapes suivantes, d
 
 #### Garanties
 
-> Toute action acceptée avant l'arrêt a été inscrite dans un bloc, puis sauvegardée en base si celle-ci était disponible (cas d'utilisation 25). L'arrêt n'introduit donc aucune perte de données : le redémarrage à chaud recharge la blockchain depuis PostgreSQL et reconstruit le contexte (cas d'utilisation 2 et 22). Une vérification de la mémoire avec `valgrind --leak-check=full` après un arrêt permet de contrôler l'absence de fuite.
+> Toute action acceptée avant l'arrêt a été inscrite dans un bloc, puis sauvegardée en base si celle-ci était disponible (UC17). L'arrêt n'introduit donc aucune perte de données : le redémarrage à chaud recharge la blockchain depuis PostgreSQL et reconstruit le contexte (UC02 et UC18). Une vérification de la mémoire avec `valgrind --leak-check=full` après un arrêt permet de contrôler l'absence de fuite.
 
 ## 7. Protocole applicatif côté serveur
 
@@ -676,8 +701,7 @@ Les requêtes de consultation (`GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS`) sauten
 
 | Commande client | `fonction` du bloc (section 5.2) | Réponse |
 |---|---|---|
-| `REGISTER` | `INSCRIPTION` | `OK_REGISTER` |
-| `LOGIN` | aucun bloc (identification de la connexion) | `OK_LOGIN` |
+| `LOGIN` | `INSCRIPTION` si le pseudo est nouveau, sinon aucun bloc (identification de la connexion, UC05) | `OK_LOGIN` |
 | `GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS` | aucun bloc (consultation) | suite de messages d'état |
 | `CREATE_CARD` | `CREATE_CARTE` | `OK_CARD` |
 | `RECOMMEND` | `RECOMMANDER` | `OK_RECOMMEND` |
@@ -687,8 +711,6 @@ Les requêtes de consultation (`GET_CONTEXT`, `LIST_CARDS`, `LIST_USERS`) sauten
 | `LEGITIMATE` | `LEGITIMATION` | `OK_LEGITIMATE` |
 | `CLAIM` | `REVENDICATION` | `OK_CLAIM` |
 | `AUTHENTICATE` | `AUTHENTIFICATION` | `OK_AUTHENTICATE` |
-| `DEACTIVATE_CARD` | `DESACTIVER_CARTE` | `OK_DEACTIVATE` |
-| `REACTIVATE_CARD` | `REACTIVER_CARTE` | `OK_REACTIVATE` |
 | *(aucune : timer du serveur)* | `RESULTAT_BATTLE` | *(aucune, le résultat est poussé par un message `BATTLE`)* |
 
 Deux messages ne suivent pas le schéma requête puis réponse : `ERROR|<code>|<message>` répond à toute requête refusée, et `SERVER_SHUTDOWN` est émis spontanément par le serveur lors de son arrêt (section 6.3). Les messages d'état poussés (`CARD`, `REC`, `BATTLE`, `USER`, `ACTION`) sont décrits dans `client.md`.
@@ -700,13 +722,16 @@ Côté serveur, chaque fonction du Parser et du Contrôleur renvoie une structur
 | Code | Émetteur | Signification |
 |---|---|---|
 | 400 | Parser | Syntaxe invalide, commande inconnue, argument manquant ou trop long |
-| 401 | Contrôleur | Requête avant `LOGIN`, pseudo ou mot de passe incorrect |
-| 403 | Contrôleur | Droits insuffisants (non légitimé, non propriétaire) |
+| 403 | Contrôleur | Droits insuffisants : non légitimé pour la carte, recommandation de sa propre carte, vote d'un créateur de l'une des deux cartes de la battle, requête avant `LOGIN` |
 | 404 | Contrôleur | Carte, battle ou utilisateur introuvable |
-| 409 | Contrôleur | Conflit avec l'état : déjà recommandée, vote déjà enregistré, pseudo déjà pris, déjà légitimé ou authentifiée |
-| 422 | Contrôleur | Action impossible dans l'état de l'objet : carte inactive ou archivée, carte en battle, vote pour une carte hors de la battle |
+| 408 | Réseau | Connexion expirée : aucun `LOGIN` reçu dans le délai imparti |
+| 409 | Contrôleur | Conflit avec l'état : déjà recommandée, aucune recommandation à répudier, vote déjà enregistré, déjà légitimé, déjà authentifiée, déjà propriétaire, pseudo déjà connecté |
+| 410 | Contrôleur | Utilisateur indisponible : action nécessitant l'intervention d'un utilisateur déconnecté (UC17) |
+| 422 | Contrôleur | Action impossible dans l'état de l'objet : carte archivée, carte déjà engagée dans une battle, deux cartes identiques, battle terminée ou vote hors délai, vote pour une carte hors de la battle |
 | 503 | Réseau | Serveur complet ou en cours d'arrêt |
 | 500 | Serveur | Erreur interne inattendue (échec d'allocation par exemple) |
+
+**Délai de connexion (408) :** un client qui ne s'identifie pas par `LOGIN` dans le délai fixé par la constante `LOGIN_TIMEOUT_S` (30 secondes) reçoit `ERROR|408|Connexion expirée` et sa connexion est fermée, ce qui libère sa place (UC05).
 
 Un refus intervient toujours avant le minage : l'état en RAM, la chaîne et la base restent inchangés, aucun bloc n'est créé et aucun message n'est poussé aux autres clients. La liste détaillée des cas et de leurs messages figure dans `regles-metier.md` §12.
 
