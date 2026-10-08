@@ -105,7 +105,7 @@ Le serveur est **multi-thread** (threads POSIX, `pthread`), et non multi-process
 |---|---|---|
 | Principal | 1 | Boucle `accept()` avec `poll()` (délai d'une seconde pour tester le drapeau d'arrêt), contrôle du nombre de clients, création d'un thread par client accepté. |
 | Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 5.2), `verify` et `rebuild` (section 4.3). |
-| Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : la carte qui a le plus de votes gagne ; en cas d'égalité avec au moins un vote, la battle est relancée pour une nouvelle période de 60 secondes ; après 5 égalités consécutives, un tirage au sort désigne la gagnante ; sans aucun vote, la battle est annulée. Chaque issue produit un bloc. |
+| Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : la carte qui a le plus de votes gagne ; en cas d'égalité avec au moins un vote, la battle est relancée pour une nouvelle période de 60 secondes ; lorsque le nombre d'égalités consécutives atteint la limite inscrite dans le bloc `LANCER_BATTLE` (`limite_egalites`, 5 par défaut), un tirage au sort désigne la gagnante ; sans aucun vote, la battle est annulée. Chaque issue produit un bloc. |
 | Client | 1 par client connecté | Lit les requêtes de son client, les fait traiter, envoie les réponses. |
 
 **Nombre maximal de clients**
@@ -166,6 +166,7 @@ erDiagram
         string titre
         statut_carte statut
         string image_url
+        string credit_image
         string ville
         string pays
         string description
@@ -269,7 +270,7 @@ erDiagram
 **BLOCKCHAIN** (<u>id_bloc</u>, horodatage, data, prev_hash, nonce, hash)
 - `id_bloc` : `INT`
 - `horodatage` et `nonce` : `BIGINT`
-- `data` : `TEXT`
+- `data` : `TEXT`, contenu au format pipe décrit en section 4.2
 - `prev_hash` et `hash` : `CHAR(64)`, `prev_hash` du bloc genesis = 64 zéros
 - `UNIQUE(hash)`
 
@@ -282,15 +283,15 @@ erDiagram
 - `hash_mdp` : hash du mot de passe salé (le sel est concaténé au mot de passe avant le hachage)
 - `sel` : valeur aléatoire générée par le serveur à l'inscription
 
-**CARTE** (<u>id_carte</u>, #creator, #owner, titre, statut, image_url, ville, pays, description, nb_recommandations, #bloc_creation)
+**CARTE** (<u>id_carte</u>, #creator, #owner, titre, statut, image_url, credit_image, ville, pays, description, nb_recommandations, #bloc_creation)
 - `#creator` référence `UTILISATEUR.pseudo`
 - `#owner` référence `UTILISATEUR.pseudo` (égal à `creator` à la création)
 - `#bloc_creation` référence `BLOCKCHAIN.id_bloc`, `UNIQUE`
 - `statut` ∈ statut_carte
 - `id_carte` : `INT`
-- `titre`, `ville`, `pays` : `VARCHAR(100)` ; `description`, `image_url` : `TEXT`
+- `titre`, `ville`, `pays` : `VARCHAR(60)` ; `description` : `VARCHAR(400)` ; `image_url` : `VARCHAR(200)` (nullable) ; `credit_image` : `VARCHAR(100)` (obligatoire si `image_url` est renseignée, `NULL` sinon)
 - `nb_recommandations`
-- `titre`, `image_url`, `ville`, `pays` et `description` sont immuables après création ; `owner`, `statut` et `nb_recommandations` évoluent avec les actions
+- `titre`, `image_url`, `credit_image`, `ville`, `pays` et `description` sont immuables après création ; `owner`, `statut` et `nb_recommandations` évoluent avec les actions
 
 **BATTLE** (<u>id_battle</u>, #createur_battle, #carte_a, #carte_b, statut, #gagnant, fin_prevue, #bloc_debut, #bloc_resultat)
 - `#createur_battle` référence `UTILISATEUR.pseudo`
@@ -334,7 +335,8 @@ erDiagram
 
 **statut_carte** : état d'une carte
 - `ACTIVE` : carte visible, recommandable, engageable en battle, légitimable et revendicable (valeur à la création)
-- `ARCHIVEE` : carte ayant perdu une battle ; elle perd ses recommandations actives et ne peut plus être recommandée, engagée en battle, légitimée ni revendiquée ; son historique reste dans la blockchain
+- `INACTIVE` : carte mise de côté à la demande de son propriétaire légitimé ; elle ne peut plus être recommandée, engagée en battle, légitimée, revendiquée ni authentifiée, mais conserve ses recommandations actives et son authentification
+- `ARCHIVEE` : carte ayant perdu une battle ; statut définitif, la carte ne peut jamais redevenir `ACTIVE` ; elle perd ses recommandations actives et ne peut plus être recommandée, engagée en battle, légitimée ni revendiquée ; son historique reste dans la blockchain
 
 **statut_battle** : état d'une battle
 - `EN_COURS` : vote ouvert pendant 60 secondes (valeur au lancement)
@@ -343,47 +345,71 @@ erDiagram
 
 ## 4. Structure de la blockchain : format des blocs et du champ `data`
 
-### 4.1 Enveloppe d'un bloc
+### 4.1 Enveloppe d'un bloc et chaîne hachée
 
 ```
 BLOCK = {
   id_bloc     // position dans la chaîne (0 = genesis), attribuée par le serveur avant le minage
   horodatage  // création du bloc
-  data        // voir 4.2
+  data        // action au format pipe, voir 4.2
   prev_hash   // hash du bloc précédent, "0"*64 pour le genesis
   nonce
-  hash        // SHA-256 de (id_bloc, horodatage, data, prev_hash, nonce)
+  hash        // SHA-256 de la chaîne hachée décrite ci-dessous
 }
 ```
+
+**Chaîne hachée.** Le hash d'un bloc est le SHA-256 de la chaîne suivante, encodée en UTF-8, sans terminateur ni retour à la ligne :
+
+```
+id_bloc|horodatage|data|prev_hash|nonce
+```
+
+| Champ | Écriture dans la chaîne hachée |
+|---|---|
+| `id_bloc` | entier en décimal, sans zéro de tête |
+| `horodatage` | entier en décimal (secondes UTC), sans zéro de tête |
+| `data` | contenu exact du champ, tel qu'inscrit en base (section 4.2) |
+| `prev_hash` | 64 caractères hexadécimaux en minuscules |
+| `nonce` | entier en décimal, sans zéro de tête |
+
+Le `hash` produit est lui aussi écrit en 64 caractères hexadécimaux en minuscules. Le pointeur de chaînage de la liste en C ne fait pas partie de la chaîne hachée.
+
+Le découpage reste non ambigu même si `data` contient lui-même des `|` : `id_bloc` et `horodatage` sont des entiers placés avant `data`, `prev_hash` a une longueur fixe de 64 caractères et `nonce` est un entier placé après.
 
 ### 4.2 Format du champ `data`
 
-Chaque bloc encode une action unique sous une forme homogène :
+Chaque bloc encode une action unique sous la forme d'une ligne de champs séparés par `|` :
 
-```json
-{
-  "fonction": "NOM_FONCTION",
-  "author": "UTILISATEUR.pseudo",
-  "contenu": { ... spécifique à la fonction ... }
-}
+```
+FONCTION|auteur|champ1|champ2|...
 ```
 
-`author` vaut `null` pour les blocs produits par le serveur lui-même (genesis, résultat et relance de battle émis par le timer).
+**Règles de sérialisation**
 
-| # | fonction | author | contenu | effet sur la BDD (et sur l'état en RAM) |
+* Le premier champ est le nom de la fonction, le deuxième le pseudo de l'auteur. L'auteur est un **champ vide** pour les blocs produits par le serveur lui-même (genesis, résultat et relance de battle émis par le timer).
+* Les champs suivants sont, dans l'ordre fixé par la colonne « format de `data` » du tableau ci-dessous, les paramètres propres à la fonction. Leur nombre est fixe pour chaque fonction : un paramètre absent est écrit comme un champ vide, jamais omis.
+* Les entiers sont écrits en décimal, sans zéro de tête ni espace.
+* Aucun champ ne peut contenir le séparateur `|` ni de caractère de contrôle (retour à la ligne compris). Ces caractères sont refusés à la saisie, si bien qu'**aucun échappement n'est nécessaire**.
+* La ligne complète ne dépasse pas **1023 octets UTF-8** (1024 octets terminateur compris en C). Le serveur sérialise l'action avant validation et refuse la demande si cette taille est dépassée ; aucune troncature n'est effectuée.
+* La même action donne toujours exactement la même chaîne, ce qui rend le hash reproductible lors de la vérification et du rejeu.
+
+**Forme normalisée d'un pays.** Pour comparer deux pays (fonction n°5), le serveur supprime les espaces de début et de fin, réduit les espaces multiples à un seul et ramène les lettres ASCII en minuscules. Les accents restent significatifs.
+
+| # | fonction | auteur | format de `data` | effet sur la BDD (et sur l'état en RAM) |
 |---|---|---|---|---|
-| 0 | `GENESIS` | `null` | `{}` | rien |
-| 1 | `INSCRIPTION` | nouvel utilisateur | `{}` | `INSERT UTILISATEUR(pseudo=author, bloc_inscription=id_bloc)`. En fonctionnement normal, la ligne `COMPTE` est écrite dans la même transaction ; elle n'est jamais rejouée lors d'une reconstruction |
-| 2 | `CREATE_CARTE` | créateur | `{id_carte, titre, ville, pays, description, image_url}` | `INSERT CARTE(id_carte, creator=author, owner=author, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
-| 3 | `RECOMMANDER` | recommandeur | `{id_carte}` | Carte `ACTIVE` et sans recommandation active de `author` (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=author, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
-| 4 | `REPUDIER` | recommandeur | `{id_carte}` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=author AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
-| 5 | `LANCER_BATTLE` | initiateur | `{id_battle, carte_a, carte_b, fin_prevue}` | Deux cartes `ACTIVE`, distinctes, et aucune déjà dans une battle `EN_COURS` (sinon refus). `INSERT BATTLE(id_battle, createur_battle=author, carte_a, carte_b, statut='EN_COURS', gagnant=NULL, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)` |
-| 6 | `VOTER_BATTLE` | votant | `{id_battle, id_carte}` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de `author` (sinon refus). `INSERT VOTE(id_battle, pseudo=author, id_carte, bloc=id_bloc)` |
-| 7 | `RESULTAT_BATTLE` | `null` (timer serveur) | `{id_battle, votes_a, votes_b, gagnant}` (`gagnant` = id_carte, ou `null` si égalité) | Si `gagnant` est `null` : `UPDATE BATTLE SET statut='EGALITE', bloc_resultat=id_bloc`. Sinon : `statut='TERMINEE', gagnant=..., bloc_resultat=id_bloc` |
-| 8 | `RELANCER_BATTLE` | `null` (timer serveur) | `{id_battle, id_battle_precedente, fin_prevue}` | Suit un `RESULTAT_BATTLE` d'égalité. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b copiés depuis la précédente, statut='EN_COURS', fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle ligne `BATTLE`) |
-| 9 | `LEGITIMATION` | demandeur | `{id_carte}` | Carte `ACTIVE` et légitimation inexistante (sinon refus). `INSERT LEGITIMATION(pseudo=author, id_carte, bloc=id_bloc)` (acceptation automatique) |
-| 10 | `REVENDICATION` | revendiquant | `{id_carte}` | `author` légitimé pour la carte, carte `ACTIVE`, `author` différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=author, id_carte)`, puis `UPDATE CARTE SET owner=author` |
-| 11 | `AUTHENTIFICATION` | légitimé | `{id_carte}` | Carte `ACTIVE`, `author` légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=author, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
+| 0 | `GENESIS` | vide | `GENESIS\|` | rien |
+| 1 | `INSCRIPTION` | nouvel utilisateur | `INSCRIPTION\|pseudo` | `INSERT UTILISATEUR(pseudo=auteur, bloc_inscription=id_bloc)`. En fonctionnement normal, la ligne `COMPTE` est écrite dans la même transaction ; elle n'est jamais rejouée lors d'une reconstruction |
+| 2 | `CREATE_CARTE` | créateur | `CREATE_CARTE\|auteur\|id_carte\|titre\|ville\|pays\|description\|image_url\|credit_image` (`image_url` et `credit_image` vides s'il n'y a pas d'image) | `INSERT CARTE(id_carte, creator=auteur, owner=auteur, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
+| 3 | `RECOMMANDER` | recommandeur | `RECOMMANDER\|auteur\|id_carte` | Carte `ACTIVE` et sans recommandation active de l'auteur (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=auteur, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
+| 4 | `REPUDIER` | recommandeur | `REPUDIER\|auteur\|id_carte` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=auteur AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
+| 5 | `LANCER_BATTLE` | initiateur | `LANCER_BATTLE\|auteur\|id_battle\|carte_a\|carte_b\|fin_prevue\|limite_egalites` | Conditions (sinon refus) : deux cartes `ACTIVE` et distinctes ; aucune des deux déjà dans une battle `EN_COURS` ; **même pays** pour les deux cartes (forme normalisée) ; **l'auteur est propriétaire courant d'une des deux cartes** ; **les deux cartes ont des propriétaires différents**. `INSERT BATTLE(id_battle, createur_battle=auteur, carte_a, carte_b, statut='EN_COURS', gagnant=NULL, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)`. `limite_egalites` (5 par défaut) est lue dans ce bloc par le timer et lors de la restauration : un changement du paramètre n'affecte que les battles suivantes |
+| 6 | `VOTER_BATTLE` | votant | `VOTER_BATTLE\|auteur\|id_battle\|id_carte` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de l'auteur (sinon refus). `INSERT VOTE(id_battle, pseudo=auteur, id_carte, bloc=id_bloc)` |
+| 7 | `RESULTAT_BATTLE` | vide (timer serveur) | `RESULTAT_BATTLE\|\|id_battle\|votes_a\|votes_b\|gagnant` (`gagnant` = id_carte, ou champ vide si égalité) | **Égalité** (`gagnant` vide) : `UPDATE BATTLE SET statut='EGALITE', bloc_resultat=id_bloc`. **Victoire ou tirage au sort** (`gagnant` renseigné ; la perdante est l'autre carte de la battle) : (a) `UPDATE BATTLE SET statut='TERMINEE', gagnant=..., bloc_resultat=id_bloc` ; (b) pour chaque recommandation active de la perdante dont l'auteur n'a **pas** déjà une recommandation active sur la gagnante : `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo, id_carte=gagnante, bloc_fin=NULL)` ; (c) `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (d) carte perdante : `UPDATE CARTE SET statut='ARCHIVEE', nb_recommandations=0` ; (e) `UPDATE AUTHENTIFICATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (f) carte gagnante : `nb_recommandations` recalculé comme le nombre de ses recommandations actives. Les recommandations transférées ne sont pas listées dans le bloc : elles se déduisent de l'état issu des blocs précédents, à l'identique lors du rejeu |
+| 8 | `RELANCER_BATTLE` | vide (timer serveur) | `RELANCER_BATTLE\|\|id_battle\|id_battle_precedente\|fin_prevue` | Suit un `RESULTAT_BATTLE` d'égalité. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b copiés depuis la précédente, statut='EN_COURS', fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle ligne `BATTLE`). Le nombre d'égalités consécutives se calcule en remontant les `id_battle_precedente` jusqu'au bloc `LANCER_BATTLE` d'origine, qui fournit `limite_egalites` |
+| 9 | `LEGITIMATION` | demandeur | `LEGITIMATION\|auteur\|id_carte` | Carte `ACTIVE` et légitimation inexistante (sinon refus). `INSERT LEGITIMATION(pseudo=auteur, id_carte, bloc=id_bloc)` (acceptation automatique) |
+| 10 | `REVENDICATION` | revendiquant | `REVENDICATION\|auteur\|id_carte` | Auteur légitimé pour la carte, carte `ACTIVE`, auteur différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=auteur, id_carte)`, puis `UPDATE CARTE SET owner=auteur` |
+| 11 | `AUTHENTIFICATION` | légitimé | `AUTHENTIFICATION\|auteur\|id_carte` | Carte `ACTIVE`, auteur légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=auteur, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
+| 12 | `DESACTIVER_CARTE` | propriétaire légitimé | `DESACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte **et légitimé** sur elle (ligne `LEGITIMATION` existante pour le couple auteur, carte) ; carte `ACTIVE` et absente de toute battle `EN_COURS`. `UPDATE CARTE SET statut='INACTIVE'`. Les recommandations actives, `nb_recommandations` et l'authentification ne changent pas |
 
 ### 4.3 Vérification de la cohérence
 
@@ -395,7 +421,7 @@ Chaque bloc, genesis compris, subit les contrôles suivants, dans cet ordre :
 |---|---|---|---|
 | Genesis | bloc 0 avec `prev_hash` égal à 64 zéros | `GENESIS_INVALIDE` | chaîne tronquée ou remplacée |
 | Continuité | `id_bloc` du bloc n égal à n | `INDEX_DISCONTINU` | bloc supprimé ou inséré |
-| Hash | hash recalculé sur (`id_bloc`, `horodatage`, `data`, `prev_hash`, `nonce`) égal au `hash` stocké | `HASH_INVALIDE` | **donnée modifiée frauduleusement** (`data`, `horodatage`, `nonce`...) |
+| Hash | hash recalculé sur la chaîne hachée (`id_bloc\|horodatage\|data\|prev_hash\|nonce`, section 4.1) égal au `hash` stocké | `HASH_INVALIDE` | **donnée modifiée frauduleusement** (`data`, `horodatage`, `nonce`...) |
 | Chaînage | `prev_hash` égal au `hash` du bloc précédent (blocs 1 et suivants) | `CHAINAGE_ROMPU` | bloc remplacé avec un hash recalculé |
 | Preuve de travail | `hash` commençant par 4 zéros hexadécimaux | `POW_INSUFFISANTE` | bloc forgé sans minage |
 
