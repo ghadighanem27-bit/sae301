@@ -711,102 +711,42 @@ Trois diagrammes décrivent le client : le diagramme de classes (structure et d�
 
 ## 9. Annexe
 
-
-### Code UML 
+### Code UML
 
 Diagramme de classes :
 
-```mermaid
-classDiagram
-    class ClientApplication
-    class NetworkClient
-    class ProtocoleClient
-    class NetworkListener {
-        <<interface>>
-    }
-    class ClientState
-    class ValidateurSaisie
-    class AlerteUtil
-    class Carte
-    class Utilisateur
-    class Battle
-    class Recommandation
-    class ActionCarte
-    class ConnexionController
-    class InscriptionController
-    class DashboardController
-    class ListeCartesController
-    class DetailCarteController
-    class CreationCarteController
-    class BattleController
-
-    ClientApplication --> NetworkClient
-    ClientApplication --> ClientState
-    NetworkClient --> ProtocoleClient
-    NetworkClient o-- NetworkListener : ecouteurs
-    ClientApplication ..|> NetworkListener
-    ClientState ..|> NetworkListener
-    ConnexionController ..|> NetworkListener
-    InscriptionController ..|> NetworkListener
-    DashboardController ..|> NetworkListener
-    ListeCartesController ..|> NetworkListener
-    DetailCarteController ..|> NetworkListener
-    CreationCarteController ..|> NetworkListener
-    BattleController ..|> NetworkListener
-    ClientState o-- Carte
-    ClientState o-- Utilisateur
-    ClientState o-- Battle
-    ClientState o-- Recommandation
-    ClientState o-- ActionCarte
-    DashboardController --> ClientState
-    ListeCartesController --> ClientState
-    DetailCarteController --> ClientState
-    BattleController --> ClientState
-    ConnexionController --> NetworkClient
-    InscriptionController --> NetworkClient
-    DashboardController --> NetworkClient
-    ListeCartesController --> NetworkClient
-    DetailCarteController --> NetworkClient
-    CreationCarteController --> NetworkClient
-    BattleController --> NetworkClient
-    ConnexionController --> ValidateurSaisie
-    InscriptionController --> ValidateurSaisie
-    CreationCarteController --> ValidateurSaisie
-    ClientApplication --> AlerteUtil
-    DashboardController --> AlerteUtil
-    ListeCartesController --> AlerteUtil
-    DetailCarteController --> AlerteUtil
-    BattleController --> AlerteUtil
-```
+A FAIRE
 
 Parcours utilisateur :
 
 ```mermaid
-flowchart LR
-    Connexion --> Inscription
-    Inscription --> Connexion
-    Connexion --> Dashboard
+flowchart TB
+    Connexion -->|lien Créer un compte| Inscription
+    Inscription -->|OK_REGISTER ou Retour| Connexion
+    Connexion -->|OK_LOGIN| Dashboard
+    Dashboard -->|Déconnexion confirmée| Connexion
+
     Dashboard --> ListeCartes
+    ListeCartes -->|Retour| Dashboard
     Dashboard --> CreationCarte
     ListeCartes --> CreationCarte
-    ListeCartes --> DetailCarte
+    CreationCarte -->|OK_CARD ou Annuler| Dashboard
     Dashboard --> DetailCarte
-    DetailCarte --> Battle
-    Dashboard --> Battle
-    Dashboard --> Connexion
-    ListeCartes --> Dashboard
-    CreationCarte --> Dashboard
-    CreationCarte --> ListeCartes
-    DetailCarte --> Dashboard
-    DetailCarte --> ListeCartes
-    Battle --> Dashboard
-    Battle --> DetailCarte
+    ListeCartes --> DetailCarte
+    DetailCarte -->|Retour| Dashboard
+    DetailCarte -->|Lancer une battle| Battle
+    Dashboard -->|Ouvrir une battle| Battle
+    Battle -->|Retour| Dashboard
+    Battle -->|égalité : nouvelle battle| Battle
+
+    Arret{{SERVER_SHUTDOWN ou connexion perdue}} -->|depuis tout écran| Connexion
 ```
 
 Diagramme de séquence : recommander une carte.
 
 ```mermaid
 sequenceDiagram
+    autonumber
     actor U as Utilisateur
     participant V as DetailCarteController
     participant N as NetworkClient
@@ -816,8 +756,15 @@ sequenceDiagram
     U->>V: Clic sur Recommander
     V->>N: envoyerRecommandation(id)
     N->>S: RECOMMEND|id (executeurEnvoi)
-    S-->>N: OK_RECOMMEND|id|nouvelleValeur (threadEcoute)
-    N->>C: onRecommandationMiseAJour (thread JavaFX)
-    N->>V: onRecommandationMiseAJour (thread JavaFX)
-    V-->>U: Compteur mis à jour, bouton Répudier
+
+    alt Recommandation acceptée
+        S-->>N: OK_RECOMMEND|id|nouvelleValeur (threadEcoute)
+        N->>C: onRecommandationMiseAJour (thread JavaFX)
+        N->>V: onRecommandationMiseAJour (thread JavaFX)
+        V-->>U: Compteur mis à jour, bouton Répudier
+    else Recommandation refusée
+        S-->>N: ERROR|code|message
+        N->>V: onErreurRecue
+        V-->>U: Popup via AlerteUtil, écran inchangé
+    end
 ```
