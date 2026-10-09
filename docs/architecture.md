@@ -362,7 +362,7 @@ BLOCK = {
   horodatage  // création du bloc
   data        // action au format pipe, voir 4.2
   prev_hash   // hash du bloc précédent, "0"*64 pour le genesis
-  nonce
+  nonce       // nombre entier ajusté lors du minage pour obtenir un hash commençant par 4 zéros (preuve de travail)
   hash        // SHA-256 de la chaîne hachée décrite ci-dessous
 }
 ```
