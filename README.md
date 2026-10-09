@@ -18,9 +18,9 @@ Groupe K
 | Nathan BEYELER | @bn503503 | Serveur C : blockchain (SHA-256, preuve de travail) et base de données |
 | Gabriel BERGEROT | @bg505930 | Serveur C : blockchain (SHA-256, preuve de travail) et base de données |
 | Simon ROSA | @rs505899 | Client JavaFX : contrôleurs, couche NetworkClient, tests unitaires |
-| Gabriel BOURDAS | @bg505451 | Client JavaFX : modèle, intégration graphique, protocole applicatif, diagrammes de séquence |
+| Gabriel BOURDAS | @bg505451 | Client JavaFX : modèle, intégration graphique, protocole applicatif, diagrammes de séquence, charte graphique |
 
-Le détail des responsabilités et les modalités de collaboration sont dans [`docs/roles.md`](./docs/roles.md).
+Le détail des responsabilités est dans [`docs/roles.md`](./docs/roles.md).
 
 ## Technologies
 
@@ -39,15 +39,15 @@ Le détail des responsabilités et les modalités de collaboration sont dans [`d
 
 Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs), dont l'index est [`docs/README.md`](./docs/README.md) :
 
-- [Rôles](./docs/roles.md) : répartition des rôles et organisation de l'équipe
-- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration, arrêt propre et arborescence cible
+- [Rôles](./docs/roles.md) : répartition des rôles par domaine technique
+- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage et restauration
 - [Client](./docs/client.md) : architecture du client Java/JavaFX
 - [Socket](./docs/socket.md) : protocole de communication et gestion des erreurs
 - [Règles métier](./docs/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
 - [Cas d'utilisation](./docs/cas-dutilisation.md) : décisions du groupe sur les cas d'utilisation
 - [Diagramme de séquence](./docs/diagramme-sequence.md) : traitement d'une requête via sockets
 - [Présentation](./docs/presentation.md) : support de présentation
-- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.pdf) : identité visuelle
+- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.html) : identité visuelle
 - [Maquettes](./docs/maquettage) : écrans du client
 
 ## Arborescence actuelle
@@ -65,7 +65,7 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
         ├── roles.md
         ├── socket.md
         ├── charte-graphique/
-        │   └── charte-graphique-villes.pdf
+        │   └── charte-graphique-villes.html
         └── maquettage/
 
 ## Compilation et lancement
