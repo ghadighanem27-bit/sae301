@@ -308,7 +308,7 @@ Cette interface définit le contrat de notification entre `NetworkClient` et ses
 
 ### 3.4. Classe ErreurReseau
 
-Représente le format unique des erreurs, `ERROR|code|message`. Les familles d'erreurs du serveur (`socket.md`, §4) se recouvrent : le code 422 appartient à deux d'entre elles. Le client ne classe donc pas les erreurs par famille. Il les traite toutes de la même façon : une notification non bloquante, sans jamais faire planter l'application, avec un traitement propre à l'écran de connexion pour 401 (identifiants), 408 (délai dépassé) et 503 (serveur complet ou en arrêt). Une erreur peut aussi être créée localement par le client, par exemple un code 422 pour un caractère interdit détecté avant l'envoi.
+Représente le format unique des erreurs, `ERROR|code|message`. Les familles d'erreurs du serveur (`socket.md`, §4) se recouvrent : le code 422 appartient à deux d'entre elles. Le client ne classe donc pas les erreurs par famille. Il les traite toutes de la même façon : une notification non bloquante, sans jamais faire planter l'application, avec un traitement propre à l'écran de connexion pour 401 (identifiants), 408 (délai dépassé), 409 (utilisateur déjà connecté) et 503 (serveur complet ou en arrêt). Une erreur peut aussi être créée localement par le client, par exemple un code 422 pour un caractère interdit détecté avant l'envoi.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -607,7 +607,7 @@ Formulaire de création d'une carte. Il reste ouvert en cas de refus pour permet
 
 ### 4.8. Classe BattleController
 
-Affiche une battle, permet de voter et présente le résultat. Les deux cartes sont retrouvées dans `ClientState`. Le compte à rebours est géré localement par une `Timeline` JavaFX, à partir de la valeur `temps` reçue (la durée est configurable, 60 secondes par défaut), plutôt que par des messages du serveur à chaque seconde ; le décompte est resynchronisé à chaque message `BATTLE` reçu, et le serveur reste seul à décider de la clôture et du résultat.
+Affiche une battle, permet de voter et présente le résultat. Les deux cartes sont retrouvées dans `ClientState`. Le compte à rebours est géré localement par une `Timeline` JavaFX, à partir de la valeur `temps` reçue (la durée est configurable, 60 secondes par défaut), plutôt que par un message du serveur à chaque seconde (le serveur ne pousse le temps restant que ponctuellement, par exemple avec chaque message `BATTLE`) ; le décompte est resynchronisé à chaque message `BATTLE` reçu, et le serveur reste seul à décider de la clôture et du résultat.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -685,6 +685,7 @@ Comme `ClientState` n'est touchée que par le thread JavaFX, aucun verrou n'est 
 | Règle non respectée : carte inactive, droits insuffisants, vote déjà émis (erreur métier) | `ERROR` | Popup ou message dans le formulaire concerné, l'écran reste utilisable. |
 | Identifiants invalides ou connexion requise (401) | `ERROR` | Message dans `labelErreur` de l'écran de connexion ; `deconnecter()` libère la socket avant un nouvel essai. |
 | Délai d'authentification dépassé (408) | `ERROR` puis fermeture de la socket | Message dans `labelErreur`, retour à l'écran de connexion, socket libérée. |
+| Utilisateur déjà connecté (409) | `ERROR` puis fermeture de la socket côté client | Message dans `labelErreur` de l'écran de connexion, socket libérée par `deconnecter()`. |
 | Serveur plein ou refus de connexion (503) | `ERROR` à la connexion | Message dans `labelErreur` de l'écran de connexion, conservé malgré la fermeture de socket qui suit. |
 | Argument contenant `\|` ou un caractère de contrôle | Exception à l'encodage | Aucun envoi ; notification locale (code 422, « Caractère interdit »). |
 | Arrêt du serveur | `SERVER_SHUTDOWN` | `onServeurArrete()` de `ClientApplication` : message « Le serveur s'arrête », fermeture de la socket, retour à l'écran de connexion, `ClientState` réinitialisé. |
@@ -743,10 +744,12 @@ classDiagram
     ClientApplication --> ClientState
     NetworkClient --> ProtocoleClient
     NetworkClient o-- NetworkListener : ecouteurs
+    ClientApplication ..|> NetworkListener
     ClientState ..|> NetworkListener
     ConnexionController ..|> NetworkListener
     InscriptionController ..|> NetworkListener
     DashboardController ..|> NetworkListener
+    ListeCartesController ..|> NetworkListener
     DetailCarteController ..|> NetworkListener
     CreationCarteController ..|> NetworkListener
     BattleController ..|> NetworkListener
@@ -769,8 +772,11 @@ classDiagram
     ConnexionController --> ValidateurSaisie
     InscriptionController --> ValidateurSaisie
     CreationCarteController --> ValidateurSaisie
+    ClientApplication --> AlerteUtil
     DashboardController --> AlerteUtil
+    ListeCartesController --> AlerteUtil
     DetailCarteController --> AlerteUtil
+    BattleController --> AlerteUtil
 ```
 
 Parcours utilisateur :
@@ -788,6 +794,13 @@ flowchart LR
     DetailCarte --> Battle
     Dashboard --> Battle
     Dashboard --> Connexion
+    ListeCartes --> Dashboard
+    CreationCarte --> Dashboard
+    CreationCarte --> ListeCartes
+    DetailCarte --> Dashboard
+    DetailCarte --> ListeCartes
+    Battle --> Dashboard
+    Battle --> DetailCarte
 ```
 
 Diagramme de séquence : recommander une carte.
