@@ -642,10 +642,227 @@ Le Modèle, le protocole et l'état partagé ne dépendent ni de JavaFX ni du r�
 
 ## 8. Diagrammes
 
+### 8.1 Diagramme de classes du modèle et de l'état partagé
 
+```mermaid
+classDiagram
+    class Carte {
+        -int id
+        -String titre
+        -String ville
+        -String pays
+        -String description
+        -String imageUrl
+        -String creditImage
+        -String proprietaire
+        -String createur
+        -StatutCarte statut
+        -int nbRecommandations
+        -boolean authentifiee
+        +mettreAJour(statut, proprietaire, nbRecommandations, authentifiee)
+        +estActive() boolean
+        +estPossedeePar(pseudo) boolean
+        +estCreeePar(pseudo) boolean
+    }
+    class Utilisateur {
+        -String pseudo
+        -int valeur
+        -boolean connecte
+        +mettreAJour(valeur, connecte)
+    }
+    class Battle {
+        -int id
+        -int carteAId
+        -int carteBId
+        -String createur
+        -int votesA
+        -int votesB
+        -int tempsRestant
+        -EtatBattle etat
+        -TypeFin typeFin
+        -Integer idBattlePrecedente
+        -Integer idGagnant
+        -boolean aDejaVote
+        +decrementerTemps()
+        +estEnCours() boolean
+        +estEgalite() boolean
+        +mettreAJour(votesA, votesB, tempsRestant, etat, typeFin, idGagnant)
+    }
+    class Recommandation {
+        -String utilisateur
+        -int carteId
+        -boolean active
+        +repudier()
+        +estDonneePar(pseudo) boolean
+    }
+    class ActionCarte {
+        -String utilisateur
+        -int carteId
+        -TypeAction type
+    }
+    class ClientState {
+        -Utilisateur utilisateurCourant
+        -ObservableList~Carte~ cartes
+        -ObservableList~Utilisateur~ utilisateurs
+        -ObservableList~Battle~ battles
+        -ObservableList~Recommandation~ recommandations
+        -ObservableList~ActionCarte~ actions
+        +getMesCartes()
+        +estLegitime(carteId) boolean
+        +aRecommande(carteId) boolean
+        +reinitialiser()
+    }
+    class StatutCarte {
+        <<enumeration>>
+        ACTIVE
+        INACTIVE
+        ARCHIVEE
+    }
+    class EtatBattle {
+        <<enumeration>>
+        EN_COURS
+        TERMINEE
+    }
+    class TypeFin {
+        <<enumeration>>
+        VICTOIRE
+        TIRAGE_AU_SORT
+        EGALITE
+        ANNULATION
+    }
+    class TypeAction {
+        <<enumeration>>
+        LEGITIMATION
+        REVENDICATION
+        AUTHENTIFICATION
+    }
+
+    Carte --> StatutCarte
+    Battle --> EtatBattle
+    Battle --> TypeFin
+    ActionCarte --> TypeAction
+    ClientState o-- Carte
+    ClientState o-- Utilisateur
+    ClientState o-- Battle
+    ClientState o-- Recommandation
+    ClientState o-- ActionCarte
+```
+
+### 8.2 Diagramme de classes de la couche réseau et des contrôleurs
+
+```mermaid
+classDiagram
+    class NetworkListener {
+        <<interface>>
+        +onLoginReussi(Utilisateur)
+        +onInscriptionReussie(String)
+        +onContexteRestaure()
+        +onCarteRecue(Carte)
+        +onUtilisateurMisAJour(Utilisateur)
+        +onRecommandationMiseAJour(Recommandation, int)
+        +onActionCarteAcceptee(ActionCarte)
+        +onStatutCarteModifie(int, StatutCarte)
+        +onBattleMiseAJour(Battle)
+        +onBattleTerminee(Battle)
+        +onErreurRecue(ErreurReseau)
+        +onConnexionPerdue()
+    }
+    class NetworkClient {
+        -Socket socket
+        -Thread threadEcoute
+        -ExecutorService executeurEnvoi
+        -List~NetworkListener~ ecouteurs
+        +connecter(ip, port) boolean
+        +deconnecter()
+        +ajouterEcouteur(NetworkListener)
+        +retirerEcouteur(NetworkListener)
+        +envoyerMessageBrut(ligne)
+    }
+    class ProtocoleClient {
+        +encoder(commande, arguments) String
+        +decoder(ligne) MessageServeur
+        +versCarte(MessageServeur) Carte
+        +versBattle(MessageServeur) Battle
+        +versErreur(MessageServeur) ErreurReseau
+    }
+    class ErreurReseau {
+        -int code
+        -String message
+    }
+    class ClientState
+    class ClientApplication {
+        -Stage stage
+        +afficherConnexion()
+        +afficherDashboard()
+        +afficherDetailCarte(Carte)
+        +afficherBattle(Battle)
+    }
+    class ConnexionController
+    class InscriptionController
+    class DashboardController
+    class ListeCartesController
+    class DetailCarteController
+    class CreationCarteController
+    class BattleController
+    class AlerteUtil {
+        +afficherErreur(ErreurReseau)
+        +afficherInfo(String)
+    }
+
+    NetworkClient --> ProtocoleClient
+    NetworkClient o-- NetworkListener
+    ClientState ..|> NetworkListener
+    ConnexionController ..|> NetworkListener
+    InscriptionController ..|> NetworkListener
+    DashboardController ..|> NetworkListener
+    ListeCartesController ..|> NetworkListener
+    DetailCarteController ..|> NetworkListener
+    CreationCarteController ..|> NetworkListener
+    BattleController ..|> NetworkListener
+    ClientApplication --> NetworkClient
+    ClientApplication --> ClientState
+    DashboardController --> ClientState
+    DashboardController --> NetworkClient
+    BattleController --> ClientState
+    BattleController --> NetworkClient
+    DetailCarteController --> NetworkClient
+    ListeCartesController --> NetworkClient
+    CreationCarteController --> NetworkClient
+    ConnexionController --> NetworkClient
+    InscriptionController --> NetworkClient
+    NetworkListener ..> ErreurReseau
+    AlerteUtil ..> ErreurReseau
+```
+
+### 8.3 Diagramme de séquence : recommander une carte
+
+```mermaid
+sequenceDiagram
+    actor U as Utilisateur
+    participant V as DetailCarteController
+    participant N as NetworkClient
+    participant S as Serveur C
+    participant CS as ClientState
+
+    U->>V: Clique sur « Recommander »
+    V->>N: envoyerRecommandation(carteId)
+    Note over N: écriture via executeurEnvoi,<br>le thread JavaFX n'est pas bloqué
+    N->>S: RECOMMEND|idCarte
+    alt Succès
+        S-->>N: OK_RECOMMEND|idCarte|nouvelleValeur
+        N->>N: threadEcoute : decoder + Platform.runLater
+        N->>CS: onRecommandationMiseAJour (ClientState en premier)
+        N->>V: onRecommandationMiseAJour
+        V-->>U: Compteur et bouton mis à jour
+    else Refus
+        S-->>N: ERROR|409|Déjà recommandée
+        N->>V: onErreurRecue
+        V-->>U: Popup non bloquante (AlerteUtil)
+    end
+```
 
 ## 9. Annexe
 
+### Code UML
 
-### Code UML 
-
+Les diagrammes ci-dessus sont écrits en Mermaid et se rendent directement dans GitLab. Le code source se trouve dans les blocs `mermaid` des sections 8.1 à 8.3 : pour produire une image (PDF, rapport), il suffit de le copier dans un éditeur Mermaid ou de le passer à `mmdc` (mermaid-cli).

@@ -402,23 +402,23 @@ FONCTION|auteur|champ1|champ2|...
 * La ligne complète ne dépasse pas **1023 octets UTF-8** (1024 octets terminateur compris en C). Le serveur sérialise l'action avant validation et refuse la demande si cette taille est dépassée ; aucune troncature n'est effectuée.
 * La même action donne toujours exactement la même chaîne, ce qui rend le hash reproductible lors de la vérification et du rejeu.
 
-**Forme normalisée d'un pays ou d'une ville.** Pour comparer deux pays (fonction n°5) ou deux villes (fonction n°9), le serveur supprime les espaces de début et de fin, réduit les espaces multiples à un seul et ramène les lettres ASCII en minuscules. Les accents restent significatifs.
+**Forme normalisée d'un pays ou d'une ville.** Pour comparer deux pays (fonction n°4) ou deux villes (fonction n°8), le serveur supprime les espaces de début et de fin, réduit les espaces multiples à un seul et ramène les lettres ASCII en minuscules. Les accents restent significatifs.
 
 | # | fonction | auteur | format de `data` | effet sur la BDD (et sur l'état en RAM) |
 |---|---|---|---|---|
 | 0 | `GENESIS` | `SERVEUR` | `GENESIS\|SERVEUR\|difficulte` (nombre de zéros hexadécimaux exigés, 4 par défaut) | rien. La difficulté inscrite dans le genesis est celle que le minage et `chain_verify` utilisent pour toute la chaîne (RM-24) |
-| 2 | `CREATE_CARTE` | créateur | `CREATE_CARTE\|auteur\|id_carte\|titre\|ville\|pays\|description\|image_url\|credit_image` (`image_url` et `credit_image` vides s'il n'y a pas d'image) | `INSERT CARTE(id_carte, createur=auteur, proprietaire=auteur, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
-| 3 | `RECOMMANDER` | recommandeur | `RECOMMANDER\|auteur\|id_carte` | Carte `ACTIVE` et sans recommandation active de l'auteur (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=auteur, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
-| 4 | `REPUDIER` | recommandeur | `REPUDIER\|auteur\|id_carte` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=auteur AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
-| 5 | `LANCER_BATTLE` | initiateur | `LANCER_BATTLE\|auteur\|id_battle\|carte_a\|carte_b\|fin_prevue\|limite_egalites` | Conditions (sinon refus) : deux cartes `ACTIVE` et distinctes ; aucune des deux déjà dans une battle `EN_COURS` ; **même pays** pour les deux cartes (forme normalisée) ; **l'auteur est propriétaire courant d'une des deux cartes** ; **les deux cartes ont des propriétaires différents**. `INSERT BATTLE(id_battle, createur_battle=auteur, carte_a, carte_b, statut='EN_COURS', type_fin=NULL, gagnant=NULL, id_battle_precedente=NULL, limite_egalites, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)`. `limite_egalites` (5 par défaut) est lue dans ce bloc par le timer et lors de la restauration : un changement du paramètre n'affecte que les battles suivantes |
-| 6 | `VOTER_BATTLE` | votant | `VOTER_BATTLE\|auteur\|id_battle\|id_carte` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de l'auteur (sinon refus). `INSERT VOTE(id_battle, pseudo=auteur, id_carte, bloc=id_bloc)` |
-| 7 | `RESULTAT_BATTLE` | `SERVEUR` (timer) | `RESULTAT_BATTLE\|SERVEUR\|id_battle\|type_fin\|id_gagnante\|id_perdante` (`type_fin` ∈ `VICTOIRE`, `TIRAGE_AU_SORT`, `EGALITE`, `ANNULATION` ; `id_gagnante` et `id_perdante` vides pour `EGALITE` et `ANNULATION`) | **Égalité ou annulation** : `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., bloc_resultat=id_bloc` ; les cartes restent `ACTIVE`. **Victoire ou tirage au sort** : (a) `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., gagnant=id_gagnante, bloc_resultat=id_bloc` ; (b) pour chaque recommandation active de la perdante dont l'auteur n'a **pas** déjà une recommandation active sur la gagnante : `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo, id_carte=gagnante, bloc_fin=NULL)` ; (c) `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (d) carte perdante : `UPDATE CARTE SET statut='ARCHIVEE', nb_recommandations=0` ; (e) `UPDATE AUTHENTIFICATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (f) carte gagnante : `nb_recommandations` recalculé comme le nombre de ses recommandations actives. Les décomptes de votes se déduisent des lignes `VOTE`. Les recommandations transférées ne sont pas listées dans le bloc : elles se déduisent de l'état issu des blocs précédents, à l'identique lors du rejeu |
-| 8 | `RELANCER_BATTLE` | `SERVEUR` (timer) | `RELANCER_BATTLE\|SERVEUR\|id_battle\|id_battle_precedente\|fin_prevue` | Suit un `RESULTAT_BATTLE` de type `EGALITE`. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b, limite_egalites copiés depuis la précédente, statut='EN_COURS', type_fin=NULL, id_battle_precedente, fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle battle, nouvel identifiant). Le nombre d'égalités se calcule en remontant les `id_battle_precedente` et en comptant les `RESULTAT_BATTLE` de type `EGALITE` ; `limite_egalites` vient de la battle d'origine |
-| 9 | `LEGITIMATION` | demandeur | `LEGITIMATION\|auteur\|id_carte` | Carte `ACTIVE`, légitimation inexistante et auteur **non légitimé pour une autre ville** (sinon refus) : un utilisateur n'est légitimé que pour un seul couple (`ville`, `pays`) en forme normalisée, mais peut l'être sur plusieurs cartes doublons de cette ville ; les légitimations sur des cartes `ARCHIVEE` ne comptent pas. `INSERT LEGITIMATION(pseudo=auteur, id_carte, bloc=id_bloc)` (acceptation automatique) |
-| 10 | `REVENDICATION` | revendiquant | `REVENDICATION\|auteur\|id_carte` | Auteur légitimé pour la carte, carte `ACTIVE` et **absente de toute battle `EN_COURS`**, auteur différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=auteur, id_carte)`, puis `UPDATE CARTE SET proprietaire=auteur` |
-| 11 | `AUTHENTIFICATION` | légitimé | `AUTHENTIFICATION\|auteur\|id_carte` | Carte `ACTIVE`, auteur légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=auteur, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
-| 12 | `DESACTIVER_CARTE` | propriétaire légitimé | `DESACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte **et légitimé** sur elle (ligne `LEGITIMATION` existante pour le couple auteur, carte) ; carte `ACTIVE` et absente de toute battle `EN_COURS`. `UPDATE CARTE SET statut='INACTIVE'`. Les recommandations actives, `nb_recommandations` et l'authentification ne changent pas |
-| 13 | `REACTIVER_CARTE` | propriétaire | `REACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte ; carte `INACTIVE` (déjà `ACTIVE` : refus ; `ARCHIVEE` : refus, statut définitif). `UPDATE CARTE SET statut='ACTIVE'` |
+| 1 | `CREATE_CARTE` | créateur | `CREATE_CARTE\|auteur\|id_carte\|titre\|ville\|pays\|description\|image_url\|credit_image` (`image_url` et `credit_image` vides s'il n'y a pas d'image) | `INSERT CARTE(id_carte, createur=auteur, proprietaire=auteur, statut='ACTIVE', nb_recommandations=0, bloc_creation=id_bloc, ...)` |
+| 2 | `RECOMMANDER` | recommandeur | `RECOMMANDER\|auteur\|id_carte` | Carte `ACTIVE` et sans recommandation active de l'auteur (sinon refus). `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo=auteur, id_carte, bloc_fin=NULL)`, puis `nb_recommandations += 1` |
+| 3 | `REPUDIER` | recommandeur | `REPUDIER\|auteur\|id_carte` | `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE pseudo=auteur AND id_carte=... AND bloc_fin IS NULL`, puis `nb_recommandations -= 1` |
+| 4 | `LANCER_BATTLE` | initiateur | `LANCER_BATTLE\|auteur\|id_battle\|carte_a\|carte_b\|fin_prevue\|limite_egalites` | Conditions (sinon refus) : deux cartes `ACTIVE` et distinctes ; aucune des deux déjà dans une battle `EN_COURS` ; **même pays** pour les deux cartes (forme normalisée) ; **l'auteur est propriétaire courant d'une des deux cartes** ; **les deux cartes ont des propriétaires différents**. `INSERT BATTLE(id_battle, createur_battle=auteur, carte_a, carte_b, statut='EN_COURS', type_fin=NULL, gagnant=NULL, id_battle_precedente=NULL, limite_egalites, fin_prevue, bloc_debut=id_bloc, bloc_resultat=NULL)`. `limite_egalites` (5 par défaut) est lue dans ce bloc par le timer et lors de la restauration : un changement du paramètre n'affecte que les battles suivantes |
+| 5 | `VOTER_BATTLE` | votant | `VOTER_BATTLE\|auteur\|id_battle\|id_carte` | Battle `EN_COURS`, timer non écoulé, `id_carte` égal à `carte_a` ou `carte_b`, aucun vote précédent de l'auteur (sinon refus). `INSERT VOTE(id_battle, pseudo=auteur, id_carte, bloc=id_bloc)` |
+| 6 | `RESULTAT_BATTLE` | `SERVEUR` (timer) | `RESULTAT_BATTLE\|SERVEUR\|id_battle\|type_fin\|id_gagnante\|id_perdante` (`type_fin` ∈ `VICTOIRE`, `TIRAGE_AU_SORT`, `EGALITE`, `ANNULATION` ; `id_gagnante` et `id_perdante` vides pour `EGALITE` et `ANNULATION`) | **Égalité ou annulation** : `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., bloc_resultat=id_bloc` ; les cartes restent `ACTIVE`. **Victoire ou tirage au sort** : (a) `UPDATE BATTLE SET statut='TERMINEE', type_fin=..., gagnant=id_gagnante, bloc_resultat=id_bloc` ; (b) pour chaque recommandation active de la perdante dont l'auteur n'a **pas** déjà une recommandation active sur la gagnante : `INSERT RECOMMANDATION(bloc_creation=id_bloc, pseudo, id_carte=gagnante, bloc_fin=NULL)` ; (c) `UPDATE RECOMMANDATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (d) carte perdante : `UPDATE CARTE SET statut='ARCHIVEE', nb_recommandations=0` ; (e) `UPDATE AUTHENTIFICATION SET bloc_fin=id_bloc WHERE id_carte=perdante AND bloc_fin IS NULL` ; (f) carte gagnante : `nb_recommandations` recalculé comme le nombre de ses recommandations actives. Les décomptes de votes se déduisent des lignes `VOTE`. Les recommandations transférées ne sont pas listées dans le bloc : elles se déduisent de l'état issu des blocs précédents, à l'identique lors du rejeu |
+| 7 | `RELANCER_BATTLE` | `SERVEUR` (timer) | `RELANCER_BATTLE\|SERVEUR\|id_battle\|id_battle_precedente\|fin_prevue` | Suit un `RESULTAT_BATTLE` de type `EGALITE`. `INSERT BATTLE(id_battle, createur_battle, carte_a, carte_b, limite_egalites copiés depuis la précédente, statut='EN_COURS', type_fin=NULL, id_battle_precedente, fin_prevue, bloc_debut=id_bloc)`. Les votes repartent de zéro (nouvelle battle, nouvel identifiant). Le nombre d'égalités se calcule en remontant les `id_battle_precedente` et en comptant les `RESULTAT_BATTLE` de type `EGALITE` ; `limite_egalites` vient de la battle d'origine |
+| 8 | `LEGITIMATION` | demandeur | `LEGITIMATION\|auteur\|id_carte` | Carte `ACTIVE`, légitimation inexistante et auteur **non légitimé pour une autre ville** (sinon refus) : un utilisateur n'est légitimé que pour un seul couple (`ville`, `pays`) en forme normalisée, mais peut l'être sur plusieurs cartes doublons de cette ville ; les légitimations sur des cartes `ARCHIVEE` ne comptent pas. `INSERT LEGITIMATION(pseudo=auteur, id_carte, bloc=id_bloc)` (acceptation automatique) |
+| 9 | `REVENDICATION` | revendiquant | `REVENDICATION\|auteur\|id_carte` | Auteur légitimé pour la carte, carte `ACTIVE` et **absente de toute battle `EN_COURS`**, auteur différent du propriétaire courant (sinon refus). `INSERT REVENDICATION(bloc=id_bloc, pseudo=auteur, id_carte)`, puis `UPDATE CARTE SET proprietaire=auteur` |
+| 10 | `AUTHENTIFICATION` | légitimé | `AUTHENTIFICATION\|auteur\|id_carte` | Carte `ACTIVE`, auteur légitimé, carte pas déjà authentifiée (sinon refus). `INSERT AUTHENTIFICATION(id_carte, pseudo=auteur, bloc=id_bloc, bloc_fin=NULL)`. Une carte est authentifiée quand sa ligne existe avec `bloc_fin IS NULL` |
+| 11 | `DESACTIVER_CARTE` | propriétaire légitimé | `DESACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte **et légitimé** sur elle (ligne `LEGITIMATION` existante pour le couple auteur, carte) ; carte `ACTIVE` et absente de toute battle `EN_COURS`. `UPDATE CARTE SET statut='INACTIVE'`. Les recommandations actives, `nb_recommandations` et l'authentification ne changent pas |
+| 12 | `REACTIVER_CARTE` | propriétaire | `REACTIVER_CARTE\|auteur\|id_carte` | Conditions (sinon refus) : l'auteur est **propriétaire courant** de la carte ; carte `INACTIVE` (déjà `ACTIVE` : refus ; `ARCHIVEE` : refus, statut définitif). `UPDATE CARTE SET statut='ACTIVE'` |
 
 ### 4.3 Vérification de la cohérence
 
@@ -458,4 +458,62 @@ flowchart TD
     J --> K
     G --> K
     K --> L[Ouverture de la socket d'écoute<br>boucle accept]
+```
+### 5.2 Arrêt propre
+
+L'arrêt est déclenché uniquement depuis le serveur : commande `stop` sur la console ou signal `SIGINT` / `SIGTERM`. Aucun client ne peut l'initier (voir `socket.md`, section 5). Le gestionnaire de signal ne fait que positionner un drapeau d'arrêt ; tout le travail est exécuté par les threads eux-mêmes.
+
+```mermaid
+flowchart TD
+    A[stop / SIGINT / SIGTERM] --> B[Drapeau d'arrêt positionné]
+    B --> C[Thread principal : sortie de la boucle accept<br>fermeture de la socket d'écoute]
+    C --> D[Envoi de SERVER_SHUTDOWN<br>à chaque client connecté]
+    D --> E[Nouvelles requêtes refusées<br>ERROR 503 Serveur en cours d'arrêt]
+    E --> F[Les threads clients terminent la requête en cours<br>minage compris, puis ferment leur socket]
+    F --> G[Arrêt des threads timer et console<br>battles ouvertes non résolues]
+    G --> H[Attente de la fin de l'écriture en cours<br>prise puis libération de chain_mutex]
+    H --> I[PQfinish, libération de la mémoire<br>destruction des verrous]
+    I --> J[Sortie avec le code 0]
+```
+
+Déroulement :
+
+1. **Arrêt des connexions entrantes.** Le thread principal teste le drapeau toutes les secondes (délai du `poll()`, section 2.2), sort de la boucle `accept()` et ferme la socket d'écoute : le port est libéré. Une nouvelle tentative de connexion est alors refusée par le système (connexion refusée) : le serveur ne peut plus répondre par `ERROR|503`, ce code ne concerne que les requêtes d'un client déjà connecté.
+2. **Notification des clients.** Le serveur envoie `SERVER_SHUTDOWN` à chaque client connecté, sous le `send_mutex` de sa socket. Toute requête reçue ensuite reçoit `ERROR|503|Serveur en cours d'arrêt`.
+3. **Requêtes en cours.** Une requête dont le traitement a commencé, y compris un minage, va à son terme : le bloc est miné, enregistré en base puis ajouté à la chaîne, et la réponse est envoyée avant la fermeture de la socket du client.
+4. **Threads annexes.** Les threads timer et console s'arrêtent. Les battles encore ouvertes ne sont pas résolues de force : elles reprendront au redémarrage à partir de la blockchain (RM-18).
+5. **Attente de l'écriture en cours.** Le thread principal prend puis relâche `chain_mutex` : cette prise ne réussit qu'une fois la dernière écriture terminée, donc aucun bloc n'est laissé à moitié inscrit (RM-28).
+6. **Libération des ressources.** Fermeture de la connexion PostgreSQL (`PQfinish`), libération de la mémoire (chaîne, état, table des clients), destruction des verrous, puis sortie avec le code 0.
+
+**Garantie.** Toute action acceptée avant l'arrêt est déjà inscrite dans la blockchain et, si la base était disponible, sauvegardée en base. Au redémarrage, la chaîne est vérifiée, l'état est rejoué et le contexte est restauré (section 5.1).
+
+## 6. Arborescence cible
+
+Arborescence prévue du dépôt à la fin de la phase 2. Elle suit la séparation des modules décrite en section 2.1 et sera ajustée avec l'implémentation.
+
+```
+SAE301/
+├── README.md
+├── docs/                          documentation de conception (ce dossier)
+├── serveur/                       serveur C
+│   ├── Makefile
+│   ├── src/
+│   │   ├── main.c                 démarrage, restauration, arrêt (section 5)
+│   │   ├── reseau/                module Réseau : socket d'écoute, threads clients
+│   │   ├── parser/                module Parser : décodage et encodage du protocole
+│   │   ├── controleur/            module Contrôleur : règles métier RM-xx
+│   │   ├── blockchain/            module Blockchain : blocs, SHA-256, minage, chain_verify
+│   │   ├── etat/                  module État : état courant en RAM, application d'un bloc
+│   │   ├── persistance/           module Persistance : libpq, schéma SQL, transactions
+│   │   ├── timer/                 thread timer des battles
+│   │   └── console/               thread console : stop, verify, rebuild
+│   ├── sql/
+│   │   └── schema.sql             tables, énumérations, contraintes (section 3)
+│   └── tests/                     tests C (assert), un fichier par module
+└── client/                        client Java / JavaFX
+    ├── pom.xml
+    └── src/
+        ├── main/java/             modele, etat, reseau, controleurs, util
+        ├── main/resources/        styles (charte graphique), images
+        └── test/java/             tests JUnit (voir client.md, section 7)
 ```
