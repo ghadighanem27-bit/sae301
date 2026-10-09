@@ -42,12 +42,11 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 - [Rôles](./docs/roles.md) : répartition des rôles par domaine technique
 - [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage et restauration
 - [Client](./docs/client.md) : architecture du client Java/JavaFX
-- [Socket](./docs/socket.md) : protocole de communication et gestion des erreurs
+- [Socket](./docs/socket.md) : protocole de communication, choix du format, diagramme de séquence d'une requête, gestion des erreurs
 - [Règles métier](./docs/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
 - [Cas d'utilisation](./docs/cas-dutilisation.md) : décisions du groupe sur les cas d'utilisation
-- [Diagramme de séquence](./docs/diagramme-sequence.md) : traitement d'une requête via sockets
 - [Présentation](./docs/presentation.md) : support de présentation
-- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.html) : identité visuelle
+- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.pdf) : identité visuelle
 - [Maquettes](./docs/maquettage) : écrans du client
 
 ## Arborescence actuelle
@@ -59,13 +58,12 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
         ├── architecture.md
         ├── cas-dutilisation.md
         ├── client.md
-        ├── diagramme-sequence.md
         ├── presentation.md
         ├── regles-metier.md
         ├── roles.md
         ├── socket.md
         ├── charte-graphique/
-        │   └── charte-graphique-villes.html
+        │   └── charte-graphique-villes.pdf
         └── maquettage/
 
 ## Compilation et lancement
