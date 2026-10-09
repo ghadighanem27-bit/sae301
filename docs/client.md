@@ -6,15 +6,20 @@ Le serveur C fait seul autorité sur l'état de la plateforme. Le client se limi
 
 Les données du client sont alignées sur le modèle relationnel et sur le format des blocs décrits dans la partie serveur : un utilisateur est identifié par son **pseudo**, et une carte est décrite par son **titre**, sa **ville**, son **pays**, sa **description**, l'**URL de son image** et le **crédit** de cette image.
 
-## 1. Patron d'architecture MVC
+## Conventions de nommage et de langue
 
-Le patron Modèle-Vue-Contrôleur isole les responsabilités du client. Il est complété par deux éléments propres au client : un **état partagé** qui conserve les données en mémoire pour tous les écrans, et une **couche réseau** qui gère les échanges avec le serveur.
+Les identifiants (classes, méthodes, attributs) sont en français, comme le domaine métier et le protocole. Les commentaires et les en-têtes de documentation (Javadoc) du code sont rédigés en anglais, y compris dans les tests, conformément au cahier des charges (phase 3).
+
+## 1. Patron d'architecture MVC simplifié
+
+Le patron Modèle-Vue-Contrôleur isole les responsabilités du client. Il est appliqué ici sous une forme simplifiée : chaque contrôleur JavaFX construit lui-même sa scène (la vue et le contrôleur sont réunis dans la même classe), tandis que les données, la communication réseau et la validation de saisie restent dans des composants distincts, et que les règles métier restent côté serveur. Cette séparation pourra être renforcée en phase 3 (une classe de vue par écran) après les cours sur MVC. Le patron est complété par deux éléments propres au client : un **état partagé** qui conserve les données en mémoire pour tous les écrans, et une **couche réseau** qui gère les échanges avec le serveur.
 
 | Composant | Rôle | Classes du projet |
 |---|---|---|
 | Modèle | Données reçues du serveur, sans code réseau, sans code d'affichage et sans règle métier. | `Carte`, `Utilisateur`, `Battle`, `Recommandation`, `ActionCarte` et leurs énumérations |
 | État partagé | Conserve le Modèle sous forme de listes observables, partagées par tous les écrans, et se met à jour à chaque message du serveur. | `ClientState` |
 | Vue et Contrôleur | Chaque contrôleur construit sa vue en Java (méthode `construireInterface()`), gère les événements de l'utilisateur et observe `ClientState`. | `ConnexionController`, `InscriptionController`, `DashboardController`, `ListeCartesController`, `DetailCarteController`, `CreationCarteController`, `BattleController` |
+| Validation de saisie | Contrôles de forme des champs saisis (aide visuelle), sans JavaFX, testables isolément. | `ValidateurSaisie` |
 | Couche réseau | Gère la socket TCP, encode et décode le protocole, notifie les écouteurs. Elle ne connaît ni la Vue ni les événements de l'utilisateur. | `NetworkClient`, `ProtocoleClient`, `NetworkListener` |
 
 Ce découpage a trois intérêts. Le Modèle est composé de classes simples, testables sans interface ni serveur. Une évolution du protocole reste concentrée dans la couche réseau. Enfin, aucun écran ne manipule de socket : tous les appels au serveur passent par un point unique.
@@ -78,7 +83,7 @@ Permet d'afficher les utilisateurs connectés et la valeur de chacun. L'utilisat
 
 ### 2.3. Classe Battle
 
-Une battle est une confrontation entre deux cartes. Le vote dure 60 secondes et chaque utilisateur dispose d'un seul vote. En cas d'égalité, le serveur relance la battle automatiquement, puis procède à un tirage au sort lorsque la limite de cinq égalités est atteinte (RM-16) : le client reçoit simplement les nouveaux états.
+Une battle est une confrontation entre deux cartes. La durée du vote est un paramètre du serveur (60 secondes par défaut) : le client utilise la valeur `temps` reçue, exprimée en secondes restantes. Chaque utilisateur dispose d'un seul vote. En cas d'égalité, le serveur relance la battle automatiquement, puis procède à un tirage au sort lorsque la limite de cinq égalités est atteinte (RM-16) : le client reçoit simplement les nouveaux états.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -86,21 +91,23 @@ Une battle est une confrontation entre deux cartes. Le vote dure 60 secondes et 
 | carteAId, carteBId | int | Identifiants des deux cartes confrontées. |
 | createur | String | Pseudo de l'utilisateur qui a lancé la battle. |
 | votesA, votesB | int | Votes reçus par chaque carte. |
-| tempsRestant | int | Secondes restantes avant la clôture du vote. |
+| tempsRestant | int | Secondes restantes avant la clôture du vote : valeur `temps` du dernier message reçu, décomptée ensuite localement. |
 | etat | EtatBattle | EN_COURS ou TERMINEE. |
 | typeFin | TypeFin | VICTOIRE, TIRAGE_AU_SORT, EGALITE ou ANNULATION ; `null` tant que la battle est en cours. |
 | idBattlePrecedente | Integer | Battle précédente si celle-ci a été ouverte après une égalité, `null` sinon. |
 | idGagnant | Integer | Carte gagnante (`VICTOIRE` ou `TIRAGE_AU_SORT`), `null` si la battle est en cours, annulée ou terminée sur une égalité. |
-| aDejaVote | boolean | Vrai si l'utilisateur courant a déjà voté (désactive les boutons de vote). |
+| aDejaVote | boolean | Vrai si l'utilisateur courant a déjà voté (désactive les boutons de vote). Passe à vrai à réception de `OK_VOTE`. Le serveur n'envoyant pas le vote déjà émis lors de la restauration du contexte, la valeur est fausse après une reconnexion : le serveur refuse alors le vote avec `409 « Vote déjà enregistré »` et `BattleController` passe `aDejaVote` à vrai (aide visuelle). |
 
 | Méthode | Retour | Description |
 |---|---|---|
-| Battle(int id, int carteAId, int carteBId, String createur, int tempsRestant) | - | Constructeur au lancement : votes à 0, état EN_COURS. |
+| Battle(int id, int carteAId, int carteBId, String createur, int tempsRestant) | - | Constructeur au lancement : votes à 0, état EN_COURS. Le créateur est `pseudoCourant` pour `OK_BATTLE` et le champ `createur` pour `BATTLE`. |
+| Battle(int id, int carteAId, int carteBId, String createur, int tempsRestant, Integer idBattlePrecedente) | - | Constructeur d'une battle ouverte après une égalité (`idBattlePrecedente` non vide dans `BATTLE`). |
 | getId(), getCarteAId(), getCarteBId(), getCreateur() | int / String | Accesseurs. |
 | getVotesA(), getVotesB(), getVotesTotal() | int | Votes de chaque carte et leur somme. |
 | getTempsRestant() | int | Secondes restantes. |
 | decrementerTemps() | void | Retire une seconde sans descendre sous zéro. Appelée par le compte à rebours local de la vue. |
 | getEtat() | EtatBattle | État courant. |
+| getTypeFin(), getIdBattlePrecedente() | TypeFin / Integer | Issue de la battle (`null` en cours) et battle précédente (`null` si la battle n'a pas été ouverte après une égalité). Le contrôleur retrouve la nouvelle battle d'une égalité en cherchant, dans `clientState.getBattles()`, celle dont `idBattlePrecedente` est l'identifiant de la battle terminée. |
 | getIdGagnant() | Integer | Carte gagnante, ou `null`. |
 | isADejaVote(), setADejaVote(boolean aDejaVote) | boolean / void | Mémorise le vote de l'utilisateur courant. |
 | estEnCours(), estTerminee() | boolean | Comparent `etat` à EN_COURS et TERMINEE. |
@@ -134,16 +141,20 @@ Lie un utilisateur à une carte. Côté client, elle n'a pas d'identifiant propr
 
 La légitimation, la revendication et l'authentification sont trois actions proches. Elles sont regroupées dans une seule classe distinguée par un attribut de type énuméré, ce qui évite trois classes quasi identiques et permet de les afficher dans une même liste. Ces actions étant acceptées automatiquement par le serveur, et un refus n'étant jamais enregistré (il est signalé par un message d'erreur), la classe ne représente que des actions **acceptées** : elle n'a pas de statut.
 
+Le sceau d'authenticité (hash du bloc qui enregistre l'authentification, RM-21) est transmis par `OK_AUTHENTICATE` : il n'est donc connu que du demandeur, car le message poussé `ACTION` ne le transporte pas. Il vaut `null` dans tous les autres cas.
+
 | Attribut | Type | Description |
 |---|---|---|
 | utilisateur | String | Pseudo de l'utilisateur concerné. |
 | carteId | int | Carte concernée. |
 | type | TypeAction | LEGITIMATION, REVENDICATION ou AUTHENTIFICATION. |
+| sceau | String | Sceau d'authenticité (authentification du demandeur uniquement), `null` sinon. |
 
 | Méthode | Retour | Description |
 |---|---|---|
-| ActionCarte(String utilisateur, int carteId, TypeAction type) | - | Constructeur, utilisé à la réception d'une confirmation du serveur. |
-| getUtilisateur(), getCarteId(), getType() | String / int / TypeAction | Accesseurs. |
+| ActionCarte(String utilisateur, int carteId, TypeAction type) | - | Constructeur sans sceau, utilisé à la réception d'une confirmation ou d'un message `ACTION`. |
+| ActionCarte(String utilisateur, int carteId, TypeAction type, String sceau) | - | Constructeur avec sceau, utilisé à la réception de `OK_AUTHENTICATE`. |
+| getUtilisateur(), getCarteId(), getType(), getSceau() | String / int / TypeAction | Accesseurs. |
 | equals(Object o), hashCode() | boolean / int | Basés sur (`utilisateur`, `carteId`, `type`). |
 | toString() | String | Représentation lisible, incluant le type. |
 
@@ -160,21 +171,24 @@ Les énumérations remplacent les chaînes libres : elles évitent les fautes de
 
 ### 2.7. Classe ClientState (état partagé)
 
-`ClientState` conserve le Modèle en mémoire afin que tous les écrans partagent les mêmes données : par exemple, l'écran de battle retrouve ici la ville de chaque carte engagée. Elle implémente `NetworkListener` et s'enregistre en premier auprès de `NetworkClient` : elle est donc toujours à jour avant que les contrôleurs ne réagissent. Toutes ses méthodes s'exécutent sur le thread JavaFX, ce qui évite tout verrouillage.
+`ClientState` conserve le Modèle en mémoire afin que tous les écrans partagent les mêmes données : par exemple, l'écran de battle retrouve ici le titre, la ville, le propriétaire et l'image de chaque carte engagée. Elle implémente `NetworkListener` et s'enregistre en premier auprès de `NetworkClient` : elle est donc toujours à jour avant que les contrôleurs ne réagissent. Toutes ses méthodes s'exécutent sur le thread JavaFX, ce qui évite tout verrouillage. Une carte référencée par une battle ou une recommandation peut ne pas encore être chargée ; les vues tolèrent donc l'absence d'une carte (`getCarte` renvoie un `Optional` vide) et se rafraîchissent à l'arrivée du `CARD`.
 
 | Attribut | Type | Description |
 |---|---|---|
 | utilisateurCourant | Utilisateur | Utilisateur connecté sur ce client. |
 | cartes | ObservableList\<Carte\> | Toutes les cartes visibles sur la plateforme. |
-| utilisateurs | ObservableList\<Utilisateur\> | Utilisateurs connectés. |
+| utilisateurs | ObservableList\<Utilisateur\> | Tous les utilisateurs connus du client, connectés ou non (selon leur attribut `connecte`). |
 | battles | ObservableList\<Battle\> | Battles en cours ou terminées. |
 | recommandations | ObservableList\<Recommandation\> | Recommandations connues, données et reçues. |
 | actions | ObservableList\<ActionCarte\> | Légitimations, revendications et authentifications. |
+| contexteRestaure | boolean | Vrai une fois le contexte entièrement reçu (`CONTEXT_END`). |
+| battlesNotifiees | Set\<Integer\> | Identifiants des battles déjà signalées à l'utilisateur ou reçues pendant la restauration du contexte. |
 
 | Méthode | Retour | Description |
 |---|---|---|
 | getUtilisateurCourant() | Utilisateur | Retourne l'utilisateur connecté. |
 | getCartes(), getUtilisateurs(), getBattles() | ObservableList | Listes brutes, destinées à être liées aux vues. |
+| getUtilisateursConnectes() | FilteredList\<Utilisateur\> | Utilisateurs dont `connecte` est vrai, destinée à l'onglet « utilisateurs connectés ». |
 | getCarte(int id) | Optional\<Carte\> | Retrouve une carte par son identifiant. |
 | getMesCartes() | ObservableList\<Carte\> | Cartes créées ou possédées par l'utilisateur courant. |
 | getRecommandationsDonnees() | ObservableList\<Recommandation\> | Recommandations émises par l'utilisateur courant. |
@@ -182,8 +196,9 @@ Les énumérations remplacent les chaînes libres : elles évitent les fautes de
 | getCartesAuthentifiees(), getCartesRevendiquees() | ObservableList\<Carte\> | Cartes authentifiées, cartes revendiquées par l'utilisateur. |
 | estLegitime(int carteId) | boolean | Vrai si l'utilisateur courant est légitimé sur cette carte (aide visuelle). |
 | aRecommande(int carteId) | boolean | Vrai si l'utilisateur courant a une recommandation active sur cette carte. |
-| reinitialiser() | void | Vide toutes les listes (déconnexion ou reconnexion). |
-| callbacks de NetworkListener | void | Insère ou met à jour les objets du Modèle à chaque message reçu. |
+| estNouvelleBattleMeConcernant(Battle battle) | boolean | Vrai une seule fois par battle, si l'utilisateur courant possède l'une des deux cartes sans être le créateur, si la battle n'est pas une relance après égalité (`idBattlePrecedente` vide : une relance porte un nouvel identifiant mais la même confrontation), et seulement après la restauration du contexte. Mémorise la battle dans `battlesNotifiees` (pendant la restauration, la battle est mémorisée sans être signalée). |
+| reinitialiser() | void | Vide toutes les listes et remet `contexteRestaure` à faux (déconnexion ou reconnexion). |
+| callbacks de NetworkListener | void | Insère ou met à jour les objets du Modèle à chaque message reçu. `onVoteEnregistre` met à jour les votes de la battle et passe `aDejaVote` à vrai ; `onRecommandationMiseAJour` met à jour `nbRecommandations` de la carte lorsque le compteur est fourni. |
 
 ## 3. Couche réseau
 
@@ -227,7 +242,7 @@ Le serveur peut aussi envoyer, sans sollicitation, des messages d'état qui déc
 
 ### 3.2. Classe NetworkClient
 
-`NetworkClient` gère la socket TCP vers le serveur C : envoi des demandes et réception des réponses. Elle ne bloque jamais le thread JavaFX : la lecture se fait sur un thread dédié, les écritures passent par un exécuteur mono-thread, et les résultats sont publiés aux écouteurs via `Platform.runLater`. Elle centralise tous les échanges réseau du client en un point unique.
+`NetworkClient` gère la socket TCP vers le serveur C : envoi des demandes et réception des réponses. Elle ne bloque jamais le thread JavaFX : la lecture se fait sur un thread dédié, les écritures passent par un exécuteur mono-thread, et les résultats sont publiés aux écouteurs via un exécuteur de notification (`Platform::runLater` en production, exécution directe dans les tests, ce qui permet de la tester sans toolkit JavaFX). Elle centralise tous les échanges réseau du client en un point unique.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -238,17 +253,19 @@ Le serveur peut aussi envoyer, sans sollicitation, des messages d'état qui déc
 | pseudoCourant | String | Pseudo de l'utilisateur connecté, mémorisé après le login. |
 | threadEcoute | Thread | Thread dédié à la lecture des messages entrants. |
 | executeurEnvoi | ExecutorService | Exécuteur mono-thread pour les écritures sur la socket. |
+| executeurNotification | Executor | Exécuteur sur lequel les écouteurs sont notifiés (`Platform::runLater` en production). |
 | protocole | ProtocoleClient | Encodage et décodage des messages. |
 | ecouteurs | List\<NetworkListener\> | Écouteurs enregistrés (patron observateur). |
 
 | Méthode | Retour | Description |
 |---|---|---|
-| connecter(String adresseIp, int port) | boolean | Ouvre la socket et démarre le thread d'écoute. Exécutée dans une `Task`. |
-| deconnecter() | void | Ferme la socket, arrête le thread et libère les ressources. |
+| NetworkClient(Executor executeurNotification) | - | Constructeur : l'exécuteur de notification est injecté. |
+| connecter(String adresseIp, int port) | boolean | Ferme d'abord toute socket déjà ouverte, puis ouvre la socket et démarre le thread d'écoute. Exécutée dans une `Task`. |
+| deconnecter() | void | Ferme la socket, arrête le thread et libère les ressources. Une fermeture volontaire ne déclenche pas `onConnexionPerdue()`. |
 | estConnecte() | boolean | Indique si la socket est ouverte. |
 | envoyerLogin(String pseudo, String motDePasse) | void | Envoie `LOGIN`. |
 | envoyerInscription(String pseudo, String motDePasse) | void | Envoie `REGISTER`. |
-| envoyerDemandeContexte() | void | Envoie `GET_CONTEXT`, juste après le login. |
+| envoyerDemandeContexte() | void | Envoie `GET_CONTEXT`, après le login et après les demandes de listes (`LIST_CARDS`, `LIST_USERS`). |
 | envoyerDemandeListeCartes() | void | Envoie `LIST_CARDS`. |
 | envoyerDemandeListeUtilisateurs() | void | Envoie `LIST_USERS`. |
 | envoyerCreationCarte(String titre, String ville, String pays, String description, String imageUrl, String creditImage) | void | Envoie `CREATE_CARD`. |
@@ -261,9 +278,11 @@ Le serveur peut aussi envoyer, sans sollicitation, des messages d'état qui déc
 | envoyerAuthentification(int carteId) | void | Envoie `AUTHENTICATE`. |
 | envoyerDesactivation(int carteId), envoyerReactivation(int carteId) | void | Envoient `DEACTIVATE` et `ACTIVATE`. |
 | ajouterEcouteur(NetworkListener ecouteur), retirerEcouteur(NetworkListener ecouteur) | void | Gèrent la liste des écouteurs. Un contrôleur se désinscrit en quittant son écran pour éviter les fuites mémoire et les notifications en double. |
-| boucleLecture() | void | Lit les messages ligne par ligne sur `threadEcoute`. Appelle `onConnexionPerdue()` si la socket se ferme. |
-| traiterMessageEntrant(String ligne) | void | Fait décoder la ligne par `ProtocoleClient`, puis notifie les écouteurs concernés via `Platform.runLater`. |
+| boucleLecture() | void | Lit les messages ligne par ligne sur `threadEcoute`. Appelle `onConnexionPerdue()` si la socket se ferme sans que la fermeture soit volontaire. |
+| traiterMessageEntrant(String ligne) | void | Fait décoder la ligne par `ProtocoleClient`, puis notifie les écouteurs concernés via `executeurNotification`. Pour `OK_BATTLE`, le créateur est `pseudoCourant`. Pour `SERVER_SHUTDOWN`, appelle `onServeurArrete()` puis ferme la socket sans appeler `onConnexionPerdue()`. |
 | envoyerMessageBrut(String ligne) | void | Écrit la ligne, terminée par `\n`, sur la socket via `executeurEnvoi`. |
+
+Si l'encodage d'une requête échoue (argument contenant `|` ou un caractère de contrôle), `NetworkClient` n'envoie rien et notifie `onErreurRecue` avec une `ErreurReseau` locale (code 422, « Caractère interdit »), sans lever d'exception vers l'interface.
 
 ### 3.3. Interface NetworkListener
 
@@ -274,19 +293,22 @@ Cette interface définit le contrat de notification entre `NetworkClient` et ses
 | onLoginReussi(Utilisateur utilisateur) | void | Le login est accepté (`OK_LOGIN`). |
 | onInscriptionReussie(String pseudo) | void | Le compte est créé (`OK_REGISTER`). |
 | onContexteRestaure() | void | Le contexte de l'utilisateur est entièrement reçu (`CONTEXT_END`). |
-| onCarteRecue(Carte carte) | void | Une carte est créée ou mise à jour : statut, propriétaire, nombre de recommandations, badge (`OK_CARD`, `CARD`). |
+| onCarteCreee(Carte carte) | void | Le serveur confirme la création d'une carte demandée par ce client (`OK_CARD`). |
+| onCarteRecue(Carte carte) | void | Une carte est créée ou mise à jour, y compris par un autre utilisateur : statut, propriétaire, nombre de recommandations, badge (`CARD`). |
 | onUtilisateurMisAJour(Utilisateur utilisateur) | void | Un utilisateur se connecte, se déconnecte ou change de valeur (`USER`). |
-| onRecommandationMiseAJour(Recommandation recommandation, int nbRecommandationsCarte) | void | Une recommandation est donnée ou répudiée (`OK_RECOMMEND`, `OK_REPUDIATE`, `REC`). |
+| onRecommandationMiseAJour(Recommandation recommandation, Integer nbRecommandationsCarte) | void | Une recommandation est donnée ou répudiée (`OK_RECOMMEND`, `OK_REPUDIATE`, `REC`). `nbRecommandationsCarte` vaut `nouvelleValeur` pour les messages `OK_*` et `null` pour `REC` : le compteur est alors mis à jour par le message `CARD` correspondant. |
 | onActionCarteAcceptee(ActionCarte action) | void | Une légitimation, revendication ou authentification est acceptée (`OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE`, `ACTION`). |
 | onStatutCarteModifie(int carteId, StatutCarte statut) | void | Une carte est désactivée ou réactivée (`OK_DEACTIVATE`, `OK_ACTIVATE`). |
-| onBattleMiseAJour(Battle battle) | void | Une battle est lancée ou évolue : vote, temps restant (`OK_BATTLE`, `OK_VOTE`, `BATTLE` en cours). |
+| onBattleMiseAJour(Battle battle) | void | Une battle est lancée ou évolue : vote, temps restant (`OK_BATTLE`, `BATTLE` en cours). |
+| onVoteEnregistre(int battleId, int votesA, int votesB) | void | Le serveur confirme le vote de ce client (`OK_VOTE`). |
 | onBattleTerminee(Battle battle) | void | Une battle passe à l'état TERMINEE, avec son issue : victoire, tirage au sort, égalité (suivie d'une nouvelle battle) ou annulation (`BATTLE` terminée). |
-| onErreurRecue(ErreurReseau erreur) | void | Le serveur refuse une demande ou signale une erreur (`ERROR`). |
-| onConnexionPerdue() | void | La socket est fermée : arrêt du serveur ou coupure réseau. |
+| onErreurRecue(ErreurReseau erreur) | void | Le serveur refuse une demande ou signale une erreur (`ERROR`), ou une erreur locale est détectée avant l'envoi. |
+| onServeurArrete() | void | Le serveur annonce son arrêt (`SERVER_SHUTDOWN`). |
+| onConnexionPerdue() | void | La socket est fermée sans demande du client et sans annonce d'arrêt : coupure réseau. |
 
 ### 3.4. Classe ErreurReseau
 
-Représente le format unique des erreurs, `ERROR|code|message`. Le serveur distingue trois catégories : erreurs de protocole (message mal formé), erreurs métier (règle non respectée) et erreurs réseau (déconnexion, serveur plein). Le client les traite toutes de la même façon : une notification non bloquante, sans jamais faire planter l'application.
+Représente le format unique des erreurs, `ERROR|code|message`. Les familles d'erreurs du serveur (`socket.md`, §4) se recouvrent : le code 422 appartient à deux d'entre elles. Le client ne classe donc pas les erreurs par famille. Il les traite toutes de la même façon : une notification non bloquante, sans jamais faire planter l'application, avec un traitement propre à l'écran de connexion pour 401 (identifiants), 408 (délai dépassé) et 503 (serveur complet ou en arrêt). Une erreur peut aussi être créée localement par le client, par exemple un code 422 pour un caractère interdit détecté avant l'envoi.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -297,22 +319,22 @@ Représente le format unique des erreurs, `ERROR|code|message`. Le serveur disti
 |---|---|---|
 | ErreurReseau(int code, String message) | - | Constructeur. |
 | getCode(), getMessage() | int / String | Accesseurs. |
-| estErreurProtocole(), estErreurMetier(), estErreurReseau() | boolean | Classent l'erreur selon les trois catégories. |
 | toString() | String | « [code] message ». |
 
 ### 3.5. Classe ProtocoleClient
 
-Équivalent côté client du module Protocole du serveur. Elle isole l'encodage et le décodage des messages, ce qui évite de disperser la syntaxe du protocole dans le code et permet de la tester sans socket. `MessageServeur` est un simple objet de transfert (une commande et une liste d'arguments).
+Équivalent côté client du module Protocole du serveur. Elle isole l'encodage et le décodage des messages, ce qui évite de disperser la syntaxe du protocole dans le code et permet de la tester sans socket. `MessageServeur` et `ResultatVote` (identifiant de battle, votes de A et de B) sont de simples objets de transfert.
 
 | Méthode | Retour | Description |
 |---|---|---|
-| encoder(String commande, String... arguments) | String | Construit la ligne `COMMANDE\|arg1\|arg2`. Il n'y a aucun échappement : un argument contenant `\|` ou un caractère de contrôle est rejeté (`IllegalArgumentException`). |
+| encoder(String commande, String... arguments) | String | Construit la ligne `COMMANDE\|arg1\|arg2`. Il n'y a aucun échappement : un argument contenant `\|` ou un caractère de contrôle est rejeté (`IllegalArgumentException`, interceptée par `NetworkClient`). |
 | decoder(String ligne) | MessageServeur | Découpe une ligne reçue en commande et arguments, séparés par `\|`. |
 | versUtilisateur(MessageServeur message) | Utilisateur | Convertit `OK_LOGIN` ou `USER`. |
-| versCarte(MessageServeur message) | Carte | Convertit `OK_CARD` ou `CARD`. |
-| versBattle(MessageServeur message) | Battle | Convertit `OK_BATTLE`, `OK_VOTE` ou `BATTLE`. |
+| versCarte(MessageServeur message) | Carte | Convertit `OK_CARD` ou `CARD`. Un `imageUrl` ou un `creditImage` vide devient `null`. |
+| versBattle(MessageServeur message, String pseudoCourant) | Battle | Convertit `OK_BATTLE` (le créateur est `pseudoCourant`) ou `BATTLE`. |
+| versVote(MessageServeur message) | ResultatVote | Convertit `OK_VOTE`. |
 | versRecommandation(MessageServeur message, String pseudoCourant) | Recommandation | Convertit `OK_RECOMMEND`, `OK_REPUDIATE` ou `REC`. |
-| versActionCarte(MessageServeur message, String pseudoCourant) | ActionCarte | Convertit `OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE` ou `ACTION`. |
+| versActionCarte(MessageServeur message, String pseudoCourant) | ActionCarte | Convertit `OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE` (avec le sceau) ou `ACTION`. |
 | versErreur(MessageServeur message) | ErreurReseau | Convertit `ERROR`. |
 
 ### 3.6. Événements reconnus par le client
@@ -320,18 +342,20 @@ Représente le format unique des erreurs, `ERROR|code|message`. Le serveur disti
 | Message du serveur | Callback | Effet sur l'interface |
 |---|---|---|
 | `OK_LOGIN` | onLoginReussi | Passage au tableau de bord. |
-| `OK_REGISTER` | onInscriptionReussie | Retour à l'écran de connexion. |
-| `CONTEXT_END` | onContexteRestaure | Les listes du tableau de bord sont complètes. |
-| `OK_CARD`, `CARD` | onCarteRecue | Ajout ou mise à jour de la carte ; fermeture de l'écran de création. |
+| `OK_REGISTER` | onInscriptionReussie | Fermeture de la socket d'inscription, retour à l'écran de connexion. |
+| `CONTEXT_END` | onContexteRestaure | Les listes du tableau de bord sont complètes, l'indicateur de chargement disparaît. |
+| `OK_CARD` | onCarteCreee | Ajout de la carte ; fermeture de l'écran de création. |
+| `CARD` | onCarteRecue | Ajout ou mise à jour de la carte, sans effet sur l'écran de création. |
 | `USER` | onUtilisateurMisAJour | Mise à jour de la liste des utilisateurs connectés. |
 | `OK_DEACTIVATE`, `OK_ACTIVATE` | onStatutCarteModifie | Statut de la carte mis à jour, boutons Désactiver et Réactiver basculés. |
 | `OK_RECOMMEND`, `OK_REPUDIATE`, `REC` | onRecommandationMiseAJour | Valeur de la carte mise à jour, bouton basculé entre Recommander et Répudier. |
-| `OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE`, `ACTION` | onActionCarteAcceptee | Boutons mis à jour, badge « Vérifié », carte ajoutée à « mes cartes ». |
-| `OK_BATTLE`, `OK_VOTE`, `BATTLE` (en cours) | onBattleMiseAJour | Scores et temps restant mis à jour, boutons de vote désactivés après un vote. |
+| `OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE`, `ACTION` | onActionCarteAcceptee | Boutons mis à jour, badge « Vérifié », sceau affiché s'il est connu, carte ajoutée à « mes cartes ». |
+| `OK_BATTLE`, `BATTLE` (en cours) | onBattleMiseAJour | Scores et temps restant mis à jour ; notification (par `ClientApplication`) si une battle est lancée sur une carte de l'utilisateur. |
+| `OK_VOTE` | onVoteEnregistre | Scores mis à jour, boutons de vote désactivés après le vote. |
 | `BATTLE` (terminée) | onBattleTerminee | Affichage de l'issue : carte gagnante, égalité (la nouvelle battle est ouverte à part) ou annulation. |
 | `ERROR` | onErreurRecue | Popup ou message d'erreur non bloquant. |
-| `SERVER_SHUTDOWN` | onConnexionPerdue | Message « Le serveur s'arrête », fermeture de la socket, retour à l'écran de connexion, `ClientState` réinitialisé. |
-| Fermeture de la socket | onConnexionPerdue | Retour à l'écran de connexion avec un message. |
+| `SERVER_SHUTDOWN` | onServeurArrete | Message « Le serveur s'arrête », fermeture de la socket, retour à l'écran de connexion, `ClientState` réinitialisé (par `ClientApplication`, depuis n'importe quel écran). |
+| Fermeture de la socket sans `SERVER_SHUTDOWN` | onConnexionPerdue | Retour à l'écran de connexion avec un message de connexion perdue. |
 
 ## 4. Contrôleurs et interfaces graphiques
 
@@ -339,24 +363,30 @@ Chaque contrôleur construit lui-même sa vue en Java (instanciation des composa
 
 ### 4.0. Correspondance entre les écrans de la maquette et les classes
 
-| Écran de la maquette | Classe |
-|---|---|
-| Login | `ConnexionController` |
-| Inscription | `InscriptionController` |
-| Tableau de bord | `DashboardController` (onglets) |
-| Utilisateurs connectés | Onglet de `DashboardController` |
-| Liste des cartes | `ListeCartesController` |
-| Détail d'une carte | `DetailCarteController` |
-| Créer une carte | `CreationCarteController` |
-| Mes cartes | Onglet de `DashboardController` |
-| Mes recommandations | Onglet de `DashboardController` |
-| Liste des battles | Onglet de `DashboardController` |
-| Battle (vote en cours) et résultat | `BattleController` |
-| Modale d'erreur | `AlerteUtil` |
+| Écran de la maquette | Fichier de `maquettage/` | Classe |
+|---|---|---|
+| Login | `Page_de_connexion_inscription.png` | `ConnexionController` |
+| Inscription et confirmation de création de compte | `Page_de_connexion_inscription.png`, `Page_validation_creation_compte.png` | `InscriptionController` |
+| Tableau de bord | `Dashboard.png` | `DashboardController` (onglets) |
+| Utilisateurs connectés | `Dashboard.png` | Onglet de `DashboardController` |
+| Liste des cartes (explorer) | `Exploration_cartes.png` | `ListeCartesController` |
+| Détail d'une carte | `Details_cartes.png` | `DetailCarteController` |
+| Créer une carte | `Creation_carte.png` | `CreationCarteController` |
+| Mes cartes | `Mes_cartes.png` | Onglet de `DashboardController` |
+| Mes recommandations | `recommendation.png` | Onglet de `DashboardController` |
+| Liste des battles | `Dashboard.png` | Onglet de `DashboardController` |
+| Choix de la carte à affronter | `Battle.png` | `DetailCarteController` (boîte de dialogue) |
+| Battle (vote en cours) | `Dashboard_vote.png`, `Battle_en_cours.png` | `BattleController` |
+| Résultat de battle (victoire, égalité, annulation) | `Resultat_battle.png`, `Battle_egalite.png`, `Battle_annulee.png` | `BattleController` |
+| Revendication, authentification | `Revendication.png`, `Authentification.png` | `DetailCarteController` (confirmation via `AlerteUtil`) |
+| Déconnexion | `Deconnexion.png` | `DashboardController` (confirmation via `AlerteUtil`) |
+| Modale d'erreur | - | `AlerteUtil` |
+
+La navigation latérale des maquettes est réalisée par les onglets du `DashboardController`. Trois écrans des maquettes n'ont pas de classe, faute de message de protocole ou de règle métier pour fournir leurs données : la suppression du compte (`Supression_compte.png` ; RM-09 ne prévoit pas de suppression), l'historique des blocs d'une carte (`Details_cartes.png`) et l'écran de restauration du contexte (`Restauration_du_contexte.png`). L'écran de profil (`Profil.png`) est réduit aux informations déjà présentes dans le tableau de bord (pseudo, valeur, cartes, recommandations, légitimations), sans classement (RM-13) ni statistiques absentes du protocole. Pendant la restauration du contexte, le tableau de bord affiche un indicateur de chargement indéterminé entre `OK_LOGIN` et `CONTEXT_END`. Ces maquettes seront mises à jour en conséquence.
 
 ### 4.1. Classe ClientApplication
 
-Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre principale et gère la navigation en changeant la Scene affichée. Elle instancie un unique `NetworkClient` et un unique `ClientState`, ce qui garantit une seule connexion par client.
+Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre principale et gère la navigation en changeant la Scene affichée. Elle instancie un unique `NetworkClient` et un unique `ClientState`, ce qui garantit une seule connexion par client. Elle implémente aussi `NetworkListener` et reste enregistrée comme écouteur permanent, juste après `ClientState`, sans jamais se retirer : elle gère ainsi l'arrêt du serveur, la coupure réseau et la notification de nouvelle battle quel que soit l'écran affiché, alors que les contrôleurs se retirent en quittant leur écran. Quand l'écran courant est la connexion ou l'inscription, elle laisse ces deux contrôleurs gérer leurs propres messages.
 
 | Attribut | Type | Description |
 |---|---|---|
@@ -366,7 +396,7 @@ Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre princi
 
 | Méthode | Retour | Description |
 |---|---|---|
-| start(Stage stage) | void | Instancie `NetworkClient` et `ClientState`, puis affiche l'écran de connexion. |
+| start(Stage stage) | void | Instancie `NetworkClient` (avec `Platform::runLater` comme exécuteur de notification) et `ClientState`, puis affiche l'écran de connexion. |
 | stop() | void | Ferme proprement la connexion à la fermeture de la fenêtre. |
 | afficherEcran(Parent racine, String titre) | void | Remplace le contenu de la Scene courante. |
 | afficherConnexion(), afficherInscription() | void | Affichent les écrans d'accès. |
@@ -375,6 +405,9 @@ Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre princi
 | afficherDetailCarte(Carte carte) | void | Affiche le détail d'une carte. |
 | afficherCreationCarte() | void | Affiche le formulaire de création. |
 | afficherBattle(Battle battle) | void | Affiche la battle sélectionnée. |
+| onServeurArrete() | void | Callback permanent : réinitialise `ClientState`, appelle `deconnecter()`, revient à l'écran de connexion et affiche « Le serveur s'arrête » (`AlerteUtil.afficherInfo`). Sans effet si l'écran courant est la connexion ou l'inscription. |
+| onConnexionPerdue() | void | Callback permanent : même traitement avec un message de connexion perdue. Sans effet si l'écran courant est la connexion ou l'inscription. |
+| onBattleMiseAJour(Battle battle) | void | Callback permanent : si `clientState.estNouvelleBattleMeConcernant(battle)` est vrai, affiche « Une battle a été lancée sur votre carte » (`AlerteUtil.afficherInfo`). Un seul appelant, car la méthode ne répond « vrai » qu'une fois par battle. |
 | main(String[] args) | void | Appelle `Application.launch(...)`. |
 
 ### 4.2. Classe ConnexionController
@@ -400,12 +433,13 @@ Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre princi
 | construireInterface() | void | Assemble les composants et attache les gestionnaires d'événements. |
 | getRacine() | VBox | Retourne la racine pour intégration dans la Scene. |
 | onConnecterClicked() | void | Lit les champs et déclenche la connexion. |
-| validerChampsConnexion() | boolean | Contrôle de forme uniquement : champs non vides, port numérique. |
-| lancerConnexionAsync(String ip, int port, String pseudo, String motDePasse) | void | Dans une `Task` : `connecter(ip, port)` puis `envoyerLogin(...)`, sans bloquer l'interface. |
+| validerChampsConnexion() | boolean | Contrôle de forme uniquement, via `ValidateurSaisie` : champs non vides, port numérique, absence de `\|` et de caractère de contrôle. |
+| lancerConnexionAsync(String ip, int port, String pseudo, String motDePasse) | void | Dans une `Task` : `connecter(ip, port)` (qui ferme toute socket déjà ouverte) puis `envoyerLogin(...)`, sans bloquer l'interface. |
 | onInscriptionClicked() | void | Retire l'écouteur et affiche l'écran d'inscription. |
-| onLoginReussi(Utilisateur utilisateur) | void | Callback : demande le contexte et la liste des utilisateurs, retire l'écouteur, affiche le tableau de bord. |
-| onErreurRecue(ErreurReseau erreur) | void | Callback : affiche le message dans `labelErreur`. |
-| onConnexionPerdue() | void | Callback : affiche un message de connexion perdue. |
+| onLoginReussi(Utilisateur utilisateur) | void | Callback : demande d'abord la liste des cartes et la liste des utilisateurs, puis le contexte (`GET_CONTEXT`), retire l'écouteur, affiche le tableau de bord. Le serveur traitant les requêtes dans l'ordre sur une socket, `CONTEXT_END` arrive après les cartes. |
+| onErreurRecue(ErreurReseau erreur) | void | Callback : affiche le message dans `labelErreur`, puis appelle `deconnecter()` si la connexion n'a pas abouti (401, 408, 409, 503), afin de libérer la socket avant un nouvel essai. |
+| onServeurArrete() | void | Callback : affiche « Le serveur s'arrête ». |
+| onConnexionPerdue() | void | Callback : affiche un message de connexion perdue, sans écraser un message d'erreur déjà affiché (par exemple « Serveur complet »). |
 
 ### 4.3. Classe InscriptionController
 
@@ -428,10 +462,10 @@ Point d'entrée du client. Elle démarre l'application, ouvre la fenêtre princi
 | construireInterface() | void | Assemble les composants. |
 | getRacine() | VBox | Retourne la racine. |
 | onInscrireClicked() | void | Lit les champs et lance l'inscription. |
-| validerChampsInscription() | boolean | Champs non vides, mot de passe identique à sa confirmation. |
+| validerChampsInscription() | boolean | Via `ValidateurSaisie` : champs non vides, mot de passe identique à sa confirmation, motif du pseudo et longueur du mot de passe (RM-07), absence de `\|` et de caractère de contrôle. |
 | lancerInscriptionAsync(String ip, int port, String pseudo, String motDePasse) | void | Dans une `Task` : `connecter(...)` puis `envoyerInscription(...)`. |
-| onInscriptionReussie(String pseudo) | void | Callback : retourne à l'écran de connexion. |
-| onErreurRecue(ErreurReseau erreur) | void | Callback : affiche l'erreur dans `labelErreur`. |
+| onInscriptionReussie(String pseudo) | void | Callback : appelle `deconnecter()` (la socket d'inscription n'est pas réutilisée pour la connexion), puis retourne à l'écran de connexion. |
+| onErreurRecue(ErreurReseau erreur) | void | Callback : affiche l'erreur dans `labelErreur`, puis appelle `deconnecter()`. |
 | onRetourConnexionClicked() | void | Retourne à l'écran de connexion. |
 
 ### 4.4. Classe DashboardController
@@ -444,10 +478,12 @@ Vue principale, affichée après la connexion. Elle est organisée en onglets qu
 | onglets | TabPane | Onglets du tableau de bord. |
 | vueMesCartes | ListView\<Carte\> | Liée à `clientState.getMesCartes()`. |
 | vueRecommandationsDonnees, vueRecommandationsRecues | ListView\<Recommandation\> | Liées aux recommandations de `ClientState`. |
-| vueBattles | ListView\<Battle\> | Liée à `clientState.getBattles()`. |
-| vueUtilisateurs | ListView\<Utilisateur\> | Liée à `clientState.getUtilisateurs()`. |
+| vueBattles | ListView\<Battle\> | Liée à `clientState.getBattles()` à travers un filtre. |
+| filtreBattles | ToggleGroup | Choix du filtre des battles : en cours, terminées ou « mes battles ». |
+| vueUtilisateurs | ListView\<Utilisateur\> | Liée à `clientState.getUtilisateursConnectes()`. |
 | vueCartesSpeciales | ListView\<Carte\> | Cartes authentifiées et revendiquées. |
 | labelUtilisateur | Label | Pseudo et valeur de l'utilisateur courant. |
+| indicateurChargement | ProgressIndicator | Indicateur indéterminé affiché jusqu'à la réception du contexte (`CONTEXT_END`). |
 | boutonNouvelleCarte | Button | Ouvre la création de carte. |
 | boutonToutesLesCartes | Button | Ouvre la liste de toutes les cartes. |
 | clientState | ClientState | État partagé. |
@@ -456,18 +492,19 @@ Vue principale, affichée après la connexion. Elle est organisée en onglets qu
 
 | Méthode | Retour | Description |
 |---|---|---|
-| DashboardController(ClientApplication application, NetworkClient networkClient, ClientState clientState) | - | Construit l'interface, lie les listes et s'enregistre comme écouteur. |
+| DashboardController(ClientApplication application, NetworkClient networkClient, ClientState clientState) | - | Construit l'interface, lie les listes et s'enregistre comme écouteur. Lit `clientState.isContexteRestaure()` pour afficher ou masquer l'indicateur de chargement : le callback `onContexteRestaure` seul serait perdu si `CONTEXT_END` arrivait pendant qu'un autre écran est affiché. |
 | construireInterface() | void | Assemble les composants. |
 | lierListes() | void | Lie chaque `ListView` à la liste correspondante de `ClientState`. |
+| filtrerBattles(String filtre) | void | Applique le filtre des battles (« EN_COURS », « TERMINEES » ou « MES_BATTLES »). |
 | getRacine() | BorderPane | Retourne la racine. |
 | onNouvelleCarteClicked() | void | Affiche le formulaire de création. |
 | onToutesLesCartesClicked() | void | Affiche la liste de toutes les cartes. |
 | onCarteSelectionnee(Carte carte) | void | Affiche le détail de la carte. |
 | onRepudierClicked(Recommandation recommandation) | void | Appelle `envoyerRepudiation(recommandation.getCarteId())`. |
 | onOuvrirBattleClicked(Battle battle) | void | Affiche la battle sélectionnée. |
-| onDeconnexionClicked() | void | Déconnecte, réinitialise `ClientState` et retourne à la connexion. |
+| onDeconnexionClicked() | void | Demande confirmation (`AlerteUtil.afficherConfirmation`), puis déconnecte, réinitialise `ClientState` et retourne à la connexion. |
+| onContexteRestaure() | void | Callback : masque l'indicateur de chargement. |
 | onErreurRecue(ErreurReseau erreur) | void | Callback : popup via `AlerteUtil`. |
-| onConnexionPerdue() | void | Callback : popup puis retour à la connexion. |
 
 ### 4.5. Classe ListeCartesController
 
@@ -499,18 +536,21 @@ Affiche toutes les cartes visibles sur la plateforme, parmi lesquelles l'utilisa
 
 Écran regroupant les actions possibles sur une carte : recommander, répudier, demander une légitimation, revendiquer, authentifier, désactiver, réactiver et lancer une battle. L'état des boutons est mis à jour à partir de `ClientState` pour guider l'utilisateur, mais c'est le serveur qui accepte ou refuse chaque action.
 
+L'image de la carte est chargée en arrière-plan (`new Image(url, true)`) pour ne jamais bloquer le thread JavaFX ; une image de remplacement s'affiche si le chargement échoue, et le crédit de l'image est toujours affiché.
+
 | Attribut | Type | Description |
 |---|---|---|
 | racine | BorderPane | Conteneur racine de la vue. |
 | carteCourante | Carte | Carte affichée. |
-| imageCarte | ImageView | Image de la carte. |
+| imageCarte | ImageView | Image de la carte, chargée en arrière-plan. |
 | labelTitre, labelVille, labelPays, labelDescription, labelCreditImage | Label | Données descriptives et crédit de l'image. |
 | labelProprietaire, labelCreateur | Label | Pseudos du propriétaire et du créateur. |
 | labelNbRecommandations | Label | Nombre de recommandations. |
 | badgeStatut, badgeVerifie | Label | Statut de la carte et badge « Vérifié ». |
+| labelSceau | Label | Sceau d'authenticité, affiché s'il est connu (authentification faite par l'utilisateur courant). |
 | boutonRecommander, boutonRepudier | Button | Actions de recommandation. |
 | boutonLegitimer, boutonRevendiquer, boutonAuthentifier | Button | Actions liées à la légitimité. |
-| boutonDesactiver, boutonReactiver | Button | Désactivation et réactivation de la carte par son propriétaire. |
+| boutonDesactiver, boutonReactiver | Button | Désactivation (propriétaire légitimé) et réactivation (propriétaire) de la carte. |
 | boutonLancerBattle | Button | Lance une battle contre une autre carte. |
 | clientState | ClientState | État partagé. |
 | networkClient | NetworkClient | Couche réseau. |
@@ -525,13 +565,14 @@ Affiche toutes les cartes visibles sur la plateforme, parmi lesquelles l'utilisa
 | mettreAJourBoutons() | void | Active ou désactive les boutons selon l'état de la carte et de l'utilisateur (aide visuelle). |
 | onRecommanderClicked(), onRepudierClicked() | void | Appellent `envoyerRecommandation` ou `envoyerRepudiation`. |
 | onLegitimerClicked() | void | Appelle `envoyerDemandeLegitimation(...)`. |
-| onRevendiquerClicked() | void | Appelle `envoyerRevendication(...)`. |
-| onAuthentifierClicked() | void | Appelle `envoyerAuthentification(...)`. |
-| onDesactiverClicked(), onReactiverClicked() | void | Appellent `envoyerDesactivation(...)` ou `envoyerReactivation(...)`. Boutons visibles pour le propriétaire de la carte (aide visuelle). |
-| onLancerBattleClicked() | void | Propose le choix d'une seconde carte, puis appelle `envoyerLancementBattle(...)`. |
+| onRevendiquerClicked() | void | Demande confirmation (`AlerteUtil.afficherConfirmation`), puis appelle `envoyerRevendication(...)`. |
+| onAuthentifierClicked() | void | Demande confirmation (`AlerteUtil.afficherConfirmation`), puis appelle `envoyerAuthentification(...)`. |
+| onDesactiverClicked(), onReactiverClicked() | void | Appellent `envoyerDesactivation(...)` ou `envoyerReactivation(...)`. Le bouton Désactiver est actif si l'utilisateur est propriétaire, légitimé (`estLegitime`) et la carte `ACTIVE` (RM-22) ; le bouton Réactiver est actif si l'utilisateur est propriétaire et la carte `INACTIVE` (aide visuelle). |
+| onLancerBattleClicked() | void | Propose le choix d'une seconde carte, puis appelle `envoyerLancementBattle(...)`. La liste proposée est filtrée à partir de `ClientState.getCartes()` : cartes actives, du même pays (comparaison sans tenir compte des espaces superflus ni de la casse ASCII), d'un autre propriétaire et non engagées dans une battle en cours (RM-14, aide visuelle). |
+| onBattleMiseAJour(Battle battle) | void | Callback : si la battle concerne la carte courante et que son créateur est l'utilisateur courant (réponse à `START_BATTLE`), appelle `application.afficherBattle(battle)`. |
 | onCarteRecue(Carte carte) | void | Callback : rafraîchit l'affichage si c'est la carte courante. |
-| onRecommandationMiseAJour(Recommandation recommandation, int nbRecommandationsCarte) | void | Callback : met à jour le compteur et les boutons. |
-| onActionCarteAcceptee(ActionCarte action) | void | Callback : met à jour les boutons et le badge. |
+| onRecommandationMiseAJour(Recommandation recommandation, Integer nbRecommandationsCarte) | void | Callback : met à jour le compteur et les boutons. |
+| onActionCarteAcceptee(ActionCarte action) | void | Callback : met à jour les boutons, le badge et le sceau si connu. |
 | onStatutCarteModifie(int carteId, StatutCarte statut) | void | Callback : met à jour le statut affiché et les boutons. |
 | onErreurRecue(ErreurReseau erreur) | void | Callback : popup via `AlerteUtil`. |
 | onRetourClicked() | void | Se retire des écouteurs et revient à l'écran précédent. |
@@ -544,7 +585,7 @@ Formulaire de création d'une carte. Il reste ouvert en cas de refus pour permet
 |---|---|---|
 | racine | VBox | Conteneur racine de la vue. |
 | champTitre, champVille, champPays | TextField | Titre, ville et pays. |
-| champDescription | TextArea | Description. |
+| champDescription | TextArea | Description. Un `TextFormatter` supprime à la saisie les retours à la ligne et les `\|`, interdits par RM-01. |
 | champImageUrl | TextField | URL `http(s)` de l'image (facultative). |
 | champCreditImage | TextField | Crédit de l'image, obligatoire si une image est fournie. |
 | labelErreur | Label | Refus renvoyé par le serveur. |
@@ -558,23 +599,27 @@ Formulaire de création d'une carte. Il reste ouvert en cas de refus pour permet
 | construireInterface() | void | Assemble les composants. |
 | getRacine() | VBox | Retourne la racine. |
 | onValiderCreationClicked() | void | Lit les champs et lance l'envoi. |
-| validerChampsSaisie() | boolean | Contrôle de forme (aide visuelle) : champs obligatoires renseignés, limites par champ de RM-01 respectées, crédit présent si et seulement si une image est fournie, absence de `\|` et de caractère de contrôle, et taille sérialisée de l'action inférieure ou égale à 1023 octets UTF-8 (compteur d'octets). |
+| validerChampsSaisie() | boolean | Contrôle de forme (aide visuelle) via `ValidateurSaisie` : champs obligatoires renseignés, limites par champ de RM-01 respectées, crédit présent si et seulement si une image est fournie, absence de `\|` et de caractère de contrôle, et taille estimée de l'action sérialisée inférieure ou égale à 1023 octets UTF-8 (compteur d'octets). L'estimation ajoute 30 octets de marge pour la fonction, l'identifiant de carte attribué par le serveur et les séparateurs, ainsi que la longueur du pseudo : le serveur reste seul juge. |
 | envoyerDemandeCreationAsync(String titre, String ville, String pays, String description, String imageUrl, String creditImage) | void | Appelle `envoyerCreationCarte(...)` sans bloquer l'interface. |
-| onCarteRecue(Carte carte) | void | Callback : ferme la vue si la carte reçue a été créée par l'utilisateur courant. |
+| onCarteCreee(Carte carte) | void | Callback (`OK_CARD`) : ferme la vue, la carte reçue étant la réponse à la demande de cet écran. |
 | onErreurRecue(ErreurReseau erreur) | void | Callback : met à jour `labelErreur` sans fermer la vue. |
 | onAnnulerClicked() | void | Se retire des écouteurs et revient à l'écran précédent. |
 
 ### 4.8. Classe BattleController
 
-Affiche une battle, permet de voter et présente le résultat. Les deux cartes sont retrouvées dans `ClientState`. Le compte à rebours (60 secondes) est géré localement par une `Timeline` JavaFX plutôt que par des messages du serveur à chaque seconde ; le serveur reste seul à décider de la clôture et du résultat.
+Affiche une battle, permet de voter et présente le résultat. Les deux cartes sont retrouvées dans `ClientState`. Le compte à rebours est géré localement par une `Timeline` JavaFX, à partir de la valeur `temps` reçue (la durée est configurable, 60 secondes par défaut), plutôt que par des messages du serveur à chaque seconde ; le décompte est resynchronisé à chaque message `BATTLE` reçu, et le serveur reste seul à décider de la clôture et du résultat.
 
 | Attribut | Type | Description |
 |---|---|---|
 | racine | VBox | Conteneur racine de la vue. |
 | battleCourante | Battle | Battle affichée. |
-| labelCarteA, labelCarteB | Label | Ville des deux cartes. |
+| labelCarteA, labelCarteB | Label | Titre, ville et pays des deux cartes (les doublons de ville étant autorisés, la ville seule ne suffit pas à les distinguer). |
+| labelProprietaireA, labelProprietaireB | Label | Propriétaires des deux cartes. |
+| imageCarteA, imageCarteB | ImageView | Images des deux cartes, chargées en arrière-plan. |
+| labelCreateurBattle | Label | Pseudo de l'utilisateur qui a lancé la battle. |
 | labelVotesA, labelVotesB | Label | Votes de chaque carte. |
 | labelTempsRestant | Label | Temps restant avant clôture. |
+| labelMessageVote | Label | Raison pour laquelle le vote est impossible (« Vous avez déjà voté », « Vous ne pouvez pas voter, vous possédez l'une des cartes », vote hors délai). |
 | labelResultat | Label | Carte gagnante ou égalité, visible à la fin. |
 | boutonVoterA, boutonVoterB | Button | Votes pour la carte A ou B. |
 | compteARebours | Timeline | Décrémente le temps restant chaque seconde. |
@@ -587,23 +632,37 @@ Affiche une battle, permet de voter et présente le résultat. Les deux cartes s
 | BattleController(ClientApplication application, NetworkClient networkClient, ClientState clientState, Battle battle) | - | Construit l'interface et s'enregistre comme écouteur. |
 | construireInterface() | void | Assemble les composants. |
 | getRacine() | VBox | Retourne la racine. |
-| afficherBattle(Battle battle) | void | Met à jour cartes, scores, temps restant et boutons. |
+| afficherBattle(Battle battle) | void | Met à jour cartes, propriétaires, images, scores, temps restant et boutons. |
 | demarrerCompteARebours() | void | Lance la `Timeline` (un tick par seconde, appelle `decrementerTemps()`). |
-| mettreAJourBoutonsVote() | void | Désactive les boutons si l'utilisateur a déjà voté ou si la battle est terminée. |
+| mettreAJourBoutonsVote() | void | Désactive les boutons si l'utilisateur a déjà voté, si la battle est terminée ou si l'utilisateur possède l'une des deux cartes engagées (RM-15, aide visuelle), et renseigne `labelMessageVote`. |
 | onVoterCarteAClicked(), onVoterCarteBClicked() | void | Appellent `envoyerVoteBattle(...)`. |
 | onBattleMiseAJour(Battle battle) | void | Callback : met à jour scores et temps restant. |
+| onVoteEnregistre(int battleId, int votesA, int votesB) | void | Callback : met à jour les scores et désactive les boutons de vote si la battle affichée est concernée. |
 | onBattleTerminee(Battle battle) | void | Callback : arrête le compte à rebours et affiche l'issue (`typeFin`) : gagnante, égalité avec renvoi vers la nouvelle battle, ou annulation. |
-| onErreurRecue(ErreurReseau erreur) | void | Callback : popup (par exemple vote hors délai). |
+| onErreurRecue(ErreurReseau erreur) | void | Callback : popup (par exemple vote hors délai). Pour le code 409 « Vote déjà enregistré » sur la battle affichée, passe `aDejaVote` à vrai, désactive les boutons de vote et renseigne `labelMessageVote` (« Vous avez déjà voté »). |
 | onRetourClicked() | void | Arrête la `Timeline`, se retire des écouteurs et revient à l'écran précédent. |
 
 ### 4.9. Classe utilitaire AlerteUtil
 
-Centralise l'affichage des refus et des erreurs, afin de ne pas dupliquer le même code dans chaque contrôleur. Les notifications sont non bloquantes : l'application continue de fonctionner après un refus.
+Centralise l'affichage des refus, des erreurs et des confirmations, afin de ne pas dupliquer le même code dans chaque contrôleur. Les notifications sont non bloquantes : l'application continue de fonctionner après un refus.
 
 | Méthode | Retour | Description |
 |---|---|---|
 | afficherErreur(ErreurReseau erreur) | void | Affiche une popup avec le code et le message. |
 | afficherInfo(String message) | void | Affiche une information. |
+| afficherConfirmation(String titre, String message) | boolean | Affiche une fenêtre de confirmation (revendiquer, authentifier, se déconnecter) et renvoie vrai si l'utilisateur confirme. |
+
+### 4.10. Classe utilitaire ValidateurSaisie
+
+Regroupe les contrôles de forme des champs saisis. Elle ne dépend ni de JavaFX ni du réseau et se teste donc avec JUnit seul. Ces contrôles sont une aide visuelle : le serveur reste seul juge.
+
+| Méthode | Retour | Description |
+|---|---|---|
+| validerPseudo(String pseudo) | boolean | 3 à 32 caractères parmi `A-Z a-z 0-9 _ . -` (RM-07). |
+| validerMotDePasse(String motDePasse) | boolean | 8 à 64 caractères, sans `\|` ni caractère de contrôle (RM-07). |
+| contientCaractereInterdit(String texte) | boolean | Vrai si le texte contient `\|` ou un caractère de contrôle. |
+| validerCarte(String titre, String ville, String pays, String description, String imageUrl, String creditImage) | List\<String\> | Liste des erreurs de saisie (vide si la saisie est correcte) : champs obligatoires, limites de RM-01, crédit présent si et seulement si une image est fournie, caractères interdits. |
+| estimerTailleOctets(String pseudo, String titre, String ville, String pays, String description, String imageUrl, String creditImage) | int | Estimation de la taille sérialisée de l'action de création, en octets UTF-8, marge de 30 octets comprise. |
 
 ## 5. Concurrence et fluidité de l'interface
 
@@ -612,11 +671,11 @@ Le client utilise quatre types d'exécution, avec une règle simple : **les donn
 | Exécution | Rôle | Interaction avec l'interface |
 |---|---|---|
 | Thread JavaFX | Affichage, événements, `ClientState`, contrôleurs. | Ne fait jamais d'appel réseau bloquant. |
-| `threadEcoute` | Lit les messages du serveur ligne par ligne. | Publie chaque résultat avec `Platform.runLater`. |
+| `threadEcoute` | Lit les messages du serveur ligne par ligne. | Publie chaque résultat via l'exécuteur de notification (`Platform::runLater` en production). |
 | `executeurEnvoi` | Écrit les requêtes sur la socket, dans l'ordre. | Les contrôleurs reviennent immédiatement après l'appel. |
 | `Task` JavaFX | Établit la connexion (opération lente). | Le résultat revient sur le thread JavaFX. |
 
-Comme `ClientState` n'est touchée que par le thread JavaFX, aucun verrou n'est nécessaire côté client.
+Comme `ClientState` n'est touchée que par le thread JavaFX, aucun verrou n'est nécessaire côté client. Les images des cartes sont chargées en arrière-plan par JavaFX (`new Image(url, true)`) et n'occupent jamais le thread JavaFX.
 
 ## 6. Gestion des erreurs et déconnexions
 
@@ -624,28 +683,128 @@ Comme `ClientState` n'est touchée que par le thread JavaFX, aucun verrou n'est 
 |---|---|---|
 | Message mal formé ou commande inconnue (erreur de protocole) | `ERROR` | Popup non bloquante. |
 | Règle non respectée : carte inactive, droits insuffisants, vote déjà émis (erreur métier) | `ERROR` | Popup ou message dans le formulaire concerné, l'écran reste utilisable. |
-| Serveur plein ou refus de connexion | `ERROR` à la connexion | Message dans `labelErreur` de l'écran de connexion. |
-| Coupure réseau ou arrêt du serveur | Fermeture de la socket | `onConnexionPerdue()` : message puis retour à l'écran de connexion, `ClientState` réinitialisé. |
-| Fermeture volontaire | Action de l'utilisateur | `deconnecter()` libère la socket et arrête les threads. |
+| Identifiants invalides ou connexion requise (401) | `ERROR` | Message dans `labelErreur` de l'écran de connexion ; `deconnecter()` libère la socket avant un nouvel essai. |
+| Délai d'authentification dépassé (408) | `ERROR` puis fermeture de la socket | Message dans `labelErreur`, retour à l'écran de connexion, socket libérée. |
+| Serveur plein ou refus de connexion (503) | `ERROR` à la connexion | Message dans `labelErreur` de l'écran de connexion, conservé malgré la fermeture de socket qui suit. |
+| Argument contenant `\|` ou un caractère de contrôle | Exception à l'encodage | Aucun envoi ; notification locale (code 422, « Caractère interdit »). |
+| Arrêt du serveur | `SERVER_SHUTDOWN` | `onServeurArrete()` de `ClientApplication` : message « Le serveur s'arrête », fermeture de la socket, retour à l'écran de connexion, `ClientState` réinitialisé. |
+| Coupure réseau | Fermeture de la socket sans `SERVER_SHUTDOWN` | `onConnexionPerdue()` de `ClientApplication` : message de connexion perdue puis retour à l'écran de connexion, `ClientState` réinitialisé. |
+| Fermeture volontaire | Action de l'utilisateur | `deconnecter()` libère la socket et arrête les threads, sans déclencher `onConnexionPerdue()`. |
 
 ## 7. Tests
 
-Le Modèle, le protocole et l'état partagé ne dépendent ni de JavaFX ni du réseau : ils sont testés avec JUnit sans lancer d'interface ni de serveur.
+Le Modèle, `ProtocoleClient` et `ValidateurSaisie` ne dépendent ni de JavaFX ni du réseau. `ClientState` utilise les collections observables de JavaFX (`javafx.collections`) mais pas le toolkit graphique. `NetworkClient` reçoit son exécuteur de notification par son constructeur, ce qui permet de le tester sans toolkit. Tous sont testés avec JUnit sans lancer d'interface ni de serveur.
 
 | Classe testée | Cas à couvrir |
 |---|---|
-| Carte, Utilisateur, Battle, Recommandation, ActionCarte | Constructeurs, `mettreAJour`, `equals` et `hashCode`, `estEgalite()`, `decrementerTemps()` |
-| ProtocoleClient | Encodage de chaque commande, décodage de chaque réponse, rejet d'un argument contenant `\|`, message mal formé |
-| ClientState | Filtres « mes cartes », recommandations données et reçues, `estLegitime`, `reinitialiser` |
-| NetworkClient | Avec une fausse socket : envoi des commandes, réception, appel des écouteurs, déconnexion brutale |
-| Contrôleurs | Avec un faux `NetworkClient` : validation des champs, réaction aux callbacks |
+| Carte, Utilisateur, Battle, Recommandation, ActionCarte | Constructeurs (dont `ActionCarte` avec sceau), `mettreAJour`, `equals` et `hashCode`, `estEgalite()`, `decrementerTemps()` |
+| ProtocoleClient | Encodage de chaque commande, décodage de chaque réponse (dont `versVote`, `OK_BATTLE` avec créateur, `OK_AUTHENTICATE` avec sceau, champs d'image vides), rejet d'un argument contenant `\|`, message mal formé |
+| ValidateurSaisie | Pseudo et mot de passe conformes ou non, caractères interdits, limites de RM-01, crédit sans image, estimation de la taille en octets avec accents |
+| ClientState | Filtres « mes cartes », recommandations données et reçues, `getUtilisateursConnectes`, `estLegitime`, `estNouvelleBattleMeConcernant` (une seule fois, jamais pendant la restauration), `onVoteEnregistre`, `reinitialiser` |
+| NetworkClient | Avec une fausse socket et un exécuteur direct : envoi des commandes, réception, appel des écouteurs, ordre des messages rapides, restauration du contexte (`GET_CONTEXT` jusqu'à `CONTEXT_END`), `SERVER_SHUTDOWN`, déconnexion brutale, déconnexion volontaire, reconnexion, erreur d'encodage |
+| Contrôleurs | Avec un faux `NetworkClient` : validation des champs, réaction aux callbacks, affichage des refus `ERROR` |
 
 ## 8. Diagrammes
 
-
+Trois diagrammes décrivent le client : le diagramme de classes (structure et dépendances entre le Modèle, l'état partagé, la couche réseau et les contrôleurs), le parcours utilisateur (enchaînement des écrans) et un diagramme de séquence (recommander une carte : échange entre la vue, la couche réseau, le serveur et l'état partagé). Leur code Mermaid est donné en annexe (section 9).
 
 ## 9. Annexe
 
 
 ### Code UML 
 
+Diagramme de classes :
+
+```mermaid
+classDiagram
+    class ClientApplication
+    class NetworkClient
+    class ProtocoleClient
+    class NetworkListener {
+        <<interface>>
+    }
+    class ClientState
+    class ValidateurSaisie
+    class AlerteUtil
+    class Carte
+    class Utilisateur
+    class Battle
+    class Recommandation
+    class ActionCarte
+    class ConnexionController
+    class InscriptionController
+    class DashboardController
+    class ListeCartesController
+    class DetailCarteController
+    class CreationCarteController
+    class BattleController
+
+    ClientApplication --> NetworkClient
+    ClientApplication --> ClientState
+    NetworkClient --> ProtocoleClient
+    NetworkClient o-- NetworkListener : ecouteurs
+    ClientState ..|> NetworkListener
+    ConnexionController ..|> NetworkListener
+    InscriptionController ..|> NetworkListener
+    DashboardController ..|> NetworkListener
+    DetailCarteController ..|> NetworkListener
+    CreationCarteController ..|> NetworkListener
+    BattleController ..|> NetworkListener
+    ClientState o-- Carte
+    ClientState o-- Utilisateur
+    ClientState o-- Battle
+    ClientState o-- Recommandation
+    ClientState o-- ActionCarte
+    DashboardController --> ClientState
+    ListeCartesController --> ClientState
+    DetailCarteController --> ClientState
+    BattleController --> ClientState
+    ConnexionController --> NetworkClient
+    InscriptionController --> NetworkClient
+    DashboardController --> NetworkClient
+    ListeCartesController --> NetworkClient
+    DetailCarteController --> NetworkClient
+    CreationCarteController --> NetworkClient
+    BattleController --> NetworkClient
+    ConnexionController --> ValidateurSaisie
+    InscriptionController --> ValidateurSaisie
+    CreationCarteController --> ValidateurSaisie
+    DashboardController --> AlerteUtil
+    DetailCarteController --> AlerteUtil
+```
+
+Parcours utilisateur :
+
+```mermaid
+flowchart LR
+    Connexion --> Inscription
+    Inscription --> Connexion
+    Connexion --> Dashboard
+    Dashboard --> ListeCartes
+    Dashboard --> CreationCarte
+    ListeCartes --> CreationCarte
+    ListeCartes --> DetailCarte
+    Dashboard --> DetailCarte
+    DetailCarte --> Battle
+    Dashboard --> Battle
+    Dashboard --> Connexion
+```
+
+Diagramme de séquence : recommander une carte.
+
+```mermaid
+sequenceDiagram
+    actor U as Utilisateur
+    participant V as DetailCarteController
+    participant N as NetworkClient
+    participant S as Serveur C
+    participant C as ClientState
+
+    U->>V: Clic sur Recommander
+    V->>N: envoyerRecommandation(id)
+    N->>S: RECOMMEND|id (executeurEnvoi)
+    S-->>N: OK_RECOMMEND|id|nouvelleValeur (threadEcoute)
+    N->>C: onRecommandationMiseAJour (thread JavaFX)
+    N->>V: onRecommandationMiseAJour (thread JavaFX)
+    V-->>U: Compteur mis à jour, bouton Répudier
+```
