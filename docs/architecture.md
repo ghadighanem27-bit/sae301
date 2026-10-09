@@ -459,33 +459,3 @@ flowchart TD
     G --> K
     K --> L[Ouverture de la socket d'écoute<br>boucle accept]
 ```
-## 6. Arborescence cible
-
-Arborescence prévue du dépôt à la fin de la phase 2. Elle suit la séparation des modules décrite en section 2.1 et sera ajustée avec l'implémentation.
-
-```
-SAE301/
-├── README.md
-├── docs/                          documentation de conception (ce dossier)
-├── serveur/                       serveur C
-│   ├── Makefile
-│   ├── src/
-│   │   ├── main.c                 démarrage et restauration (section 5)
-│   │   ├── reseau/                module Réseau : socket d'écoute, threads clients
-│   │   ├── parser/                module Parser : décodage et encodage du protocole
-│   │   ├── controleur/            module Contrôleur : règles métier RM-xx
-│   │   ├── blockchain/            module Blockchain : blocs, SHA-256, minage, chain_verify
-│   │   ├── etat/                  module État : état courant en RAM, application d'un bloc
-│   │   ├── persistance/           module Persistance : libpq, schéma SQL, transactions
-│   │   ├── timer/                 thread timer des battles
-│   │   └── console/               thread console : stop, verify, rebuild
-│   ├── sql/
-│   │   └── schema.sql             tables, énumérations, contraintes (section 3)
-│   └── tests/                     tests C (assert), un fichier par module
-└── client/                        client Java / JavaFX
-    ├── pom.xml
-    └── src/
-        ├── main/java/             modele, etat, reseau, controleurs, util
-        ├── main/resources/        styles (charte graphique), images
-        └── test/java/             tests JUnit (voir client.md, section 7)
-```
