@@ -104,7 +104,7 @@ Le serveur est **multi-thread** (threads POSIX, `pthread`), et non multi-process
 | Thread | Nombre | Rôle |
 |---|---|---|
 | Principal | 1 | Boucle `accept()` avec `poll()` (délai d'une seconde pour tester le drapeau d'arrêt), contrôle du nombre de clients, création d'un thread par client accepté. |
-| Console | 1 | Lit l'entrée standard du serveur : commandes `stop` (section 5.2), `verify` (section 4.3) et `rebuild` (section 5.1). `verify` et `rebuild` prennent `chain_mutex` pendant la relecture de la base, car la connexion libpq n'est utilisable que sous ce verrou : les écritures des clients attendent la fin de la commande. `rebuild` reconstruit les tables dérivées à partir de la blockchain vérifiée. |
+| Console | 1 | Lit l'entrée standard du serveur : commande `stop` (arrêt du serveur, voir `socket.md`, section 5), `verify` (section 4.3) et `rebuild` (section 5.1). `verify` et `rebuild` prennent `chain_mutex` pendant la relecture de la base, car la connexion libpq n'est utilisable que sous ce verrou : les écritures des clients attendent la fin de la commande. `rebuild` reconstruit les tables dérivées à partir de la blockchain vérifiée. |
 | Timer des battles | 1 | Se réveille chaque seconde et traite les battles dont la fin prévue (60 secondes après le lancement) est dépassée (UC13) : sans aucun vote, la battle est annulée (`ANNULATION`) ; la carte qui a le plus de votes gagne (`VICTOIRE`) ; en cas d'égalité avec au moins un vote, la battle est close (`EGALITE`) puis une nouvelle battle, d'identifiant différent, est ouverte par `RELANCER_BATTLE` pour 60 secondes ; lorsque le nombre d'égalités déjà inscrites dans la chaîne des battles atteint la limite inscrite dans le bloc `LANCER_BATTLE` (`limite_egalites`, 5 par défaut), un tirage au sort désigne la gagnante (`TIRAGE_AU_SORT`). Chaque fin de battle produit un bloc `RESULTAT_BATTLE` (RM-16). |
 | Client | 1 par client connecté | Lit les requêtes de son client, les fait traiter, envoie les réponses. |
 
@@ -436,7 +436,7 @@ Chaque bloc, genesis compris, subit les contrôles suivants, dans cet ordre :
 
 Le genesis est miné comme les autres blocs : son hash et sa preuve de travail sont donc contrôlés comme ceux des autres blocs.
 
-## 5. Cycle de vie du serveur : démarrage, restauration et arrêt
+## 5. Cycle de vie du serveur : démarrage et restauration
 
 ### 5.1 Démarrage et restauration du contexte
 
@@ -459,34 +459,6 @@ flowchart TD
     G --> K
     K --> L[Ouverture de la socket d'écoute<br>boucle accept]
 ```
-### 5.2 Arrêt propre
-
-L'arrêt est déclenché uniquement depuis le serveur : commande `stop` sur la console ou signal `SIGINT` / `SIGTERM`. Aucun client ne peut l'initier (voir `socket.md`, section 5). Le gestionnaire de signal ne fait que positionner un drapeau d'arrêt ; tout le travail est exécuté par les threads eux-mêmes.
-
-```mermaid
-flowchart TD
-    A[stop / SIGINT / SIGTERM] --> B[Drapeau d'arrêt positionné]
-    B --> C[Thread principal : sortie de la boucle accept<br>fermeture de la socket d'écoute]
-    C --> D[Envoi de SERVER_SHUTDOWN<br>à chaque client connecté]
-    D --> E[Nouvelles requêtes refusées<br>ERROR 503 Serveur en cours d'arrêt]
-    E --> F[Les threads clients terminent la requête en cours<br>minage compris, puis ferment leur socket]
-    F --> G[Arrêt des threads timer et console<br>battles ouvertes non résolues]
-    G --> H[Attente de la fin de l'écriture en cours<br>prise puis libération de chain_mutex]
-    H --> I[PQfinish, libération de la mémoire<br>destruction des verrous]
-    I --> J[Sortie avec le code 0]
-```
-
-Déroulement :
-
-1. **Arrêt des connexions entrantes.** Le thread principal teste le drapeau toutes les secondes (délai du `poll()`, section 2.2), sort de la boucle `accept()` et ferme la socket d'écoute : le port est libéré. Une nouvelle tentative de connexion est alors refusée par le système (connexion refusée) : le serveur ne peut plus répondre par `ERROR|503`, ce code ne concerne que les requêtes d'un client déjà connecté.
-2. **Notification des clients.** Le serveur envoie `SERVER_SHUTDOWN` à chaque client connecté, sous le `send_mutex` de sa socket. Toute requête reçue ensuite reçoit `ERROR|503|Serveur en cours d'arrêt`.
-3. **Requêtes en cours.** Une requête dont le traitement a commencé, y compris un minage, va à son terme : le bloc est miné, enregistré en base puis ajouté à la chaîne, et la réponse est envoyée avant la fermeture de la socket du client.
-4. **Threads annexes.** Les threads timer et console s'arrêtent. Les battles encore ouvertes ne sont pas résolues de force : elles reprendront au redémarrage à partir de la blockchain (RM-18).
-5. **Attente de l'écriture en cours.** Le thread principal prend puis relâche `chain_mutex` : cette prise ne réussit qu'une fois la dernière écriture terminée, donc aucun bloc n'est laissé à moitié inscrit (RM-28).
-6. **Libération des ressources.** Fermeture de la connexion PostgreSQL (`PQfinish`), libération de la mémoire (chaîne, état, table des clients), destruction des verrous, puis sortie avec le code 0.
-
-**Garantie.** Toute action acceptée avant l'arrêt est déjà inscrite dans la blockchain et, si la base était disponible, sauvegardée en base. Au redémarrage, la chaîne est vérifiée, l'état est rejoué et le contexte est restauré (section 5.1).
-
 ## 6. Arborescence cible
 
 Arborescence prévue du dépôt à la fin de la phase 2. Elle suit la séparation des modules décrite en section 2.1 et sera ajustée avec l'implémentation.
@@ -498,7 +470,7 @@ SAE301/
 ├── serveur/                       serveur C
 │   ├── Makefile
 │   ├── src/
-│   │   ├── main.c                 démarrage, restauration, arrêt (section 5)
+│   │   ├── main.c                 démarrage et restauration (section 5)
 │   │   ├── reseau/                module Réseau : socket d'écoute, threads clients
 │   │   ├── parser/                module Parser : décodage et encodage du protocole
 │   │   ├── controleur/            module Contrôleur : règles métier RM-xx
