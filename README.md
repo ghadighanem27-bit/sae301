@@ -37,6 +37,8 @@ Le détail des responsabilités est dans [`docs/roles.md`](./docs/roles.md).
 
 ## Documentation
 
+Le document de **spécification technique** (livrable de la phase 1) est disponible sur OneDrive : [specification-technique.docx](https://unice-my.sharepoint.com/:w:/r/personal/gabriel_bergerot_etu_unice_fr/Documents/specification-technique.docx?d=w4be3b30625234e198dc169baf9807a7c&csf=1&web=1&e=CwIOES).
+
 Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs), dont l'index est [`docs/README.md`](./docs/README.md) :
 
 - [Rôles](./docs/roles.md) : répartition des rôles par domaine technique
