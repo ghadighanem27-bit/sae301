@@ -89,7 +89,7 @@ Le serveur envoie aussi, sans requête préalable, des messages poussés. Ils ti
 
 Pour une `EGALITE`, le serveur pousse le `BATTLE` de clôture puis le `BATTLE` de la battle relancée (`idBattlePrecedente` renseigné) ; pour une `ANNULATION`, seul le `BATTLE` de clôture est poussé, car les cartes ne changent pas. L'ordre n'est garanti qu'au sein d'un même thread : deux threads peuvent diffuser dans un ordre différent de celui des blocs (voir `architecture.md`, §2.2). Chaque message portant l'état complet de l'objet, `GET_CONTEXT` ou `LIST_CARDS` permet de resynchroniser le client.
 
-Il n'existe volontairement aucune commande d'arrêt côté client : l'arrêt est déclenché uniquement depuis la console du serveur (voir `architecture.md`, section 5.2). La déconnexion volontaire d'un client se fait par fermeture de sa socket.
+Il n'existe volontairement aucune commande d'arrêt côté client : l'arrêt est déclenché uniquement depuis la console du serveur (voir section 5 ci-dessous). La déconnexion volontaire d'un client se fait par fermeture de sa socket.
 
 ## 4. Gestion des Erreurs, Refus et Déconnexions
 

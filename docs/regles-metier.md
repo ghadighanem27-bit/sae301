@@ -472,7 +472,7 @@ Cette liste couvre les cas représentatifs et sera complétée en phase 2 au fil
 
 `ERROR|code|message`
 
-Les codes appartiennent exclusivement au jeu défini en section 10 : 400, 401, 403, 404, 408, 409, 422, 500 et 503.
+Les codes appartiennent exclusivement au jeu défini en section 10 : 400, 401, 403, 404, 408, 409, 422, 500.
 
 Les erreurs sont regroupées en catégories selon leur origine : syntaxe/commande, connexion/identifiants, autorisation, existence, délai, conflit d'état, données/éligibilité, erreur interne et indisponibilité du service. Le protocole de transport et la gestion concrète des messages sont détaillés dans `socket.md`.
 

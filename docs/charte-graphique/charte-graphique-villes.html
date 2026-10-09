@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<title>Charte graphique – Plateforme de recommandation de villes</title>
+<style>
+@page{size:A4;margin:16mm 16mm 14mm}
+:root{--fond:#F7EDE9;--nav:#F2DECB;--carte:#FFFEFC;--prim:#A9573F;--sec:#6E3F3B;--t1:#3A312F;--t2:#6B5F5C;--gris:#E6DCD6}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Public Sans","DejaVu Sans",sans-serif;font-size:10pt;line-height:1.45;color:var(--t1);background:#fff}
+h1{font-size:22pt;font-weight:800;margin:0 0 2mm}
+h2{font-size:13pt;font-weight:700;margin:6mm 0 2mm;padding-bottom:1mm;border-bottom:.75pt solid var(--t2)}
+h3{font-size:10pt;font-weight:600;margin:3mm 0 1mm}
+p{margin:0 0 2mm}
+.lead{color:var(--t2);font-size:10.5pt}
+.page{break-after:page}
+.page:last-child{break-after:auto}
+table{border-collapse:collapse;width:100%;font-size:9pt}
+th,td{text-align:left;padding:1.6mm 2mm;border-bottom:.75pt solid var(--gris);vertical-align:top}
+th{font-weight:600;color:var(--t2);font-size:8.5pt;text-transform:uppercase;letter-spacing:.03em}
+td:first-child{white-space:nowrap}.sw{display:inline-block;width:9mm;height:6mm;border:.75pt solid var(--gris);vertical-align:middle;margin-right:2mm}
+code,pre{font-family:"DejaVu Sans Mono",monospace;font-size:8pt}
+pre{background:var(--t1);color:var(--fond);padding:3mm;margin:2mm 0}
+.row{display:flex;gap:6mm;align-items:flex-start}
+.col{flex:1}
+.btn{display:inline-block;height:9mm;line-height:9mm;padding:0 5mm;font-size:8.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-right:2mm}
+.b1{background:var(--prim);color:#fff}.b2{background:var(--sec);color:#fff}
+.b3{background:var(--carte);color:var(--t1);border:.75pt solid var(--t1);line-height:calc(9mm - 1.5pt)}
+.b0{background:var(--t2);color:#fff;opacity:.7}
+.card{width:58mm;background:var(--carte);border:.75pt solid var(--gris)}
+.card .img{aspect-ratio:16/9;background:var(--nav);font-size:8pt;color:var(--t2);padding:2mm}
+.card .txt{padding:4mm}
+.card .t{font-weight:700;font-size:11pt}
+.card .m{font-size:8.5pt;color:var(--t2)}
+.badge{display:inline-block;font-size:7.5pt;font-weight:600;padding:.4mm 2mm;margin-right:1mm}
+.ba{background:var(--nav);color:var(--t1)}.bi{border:.75pt solid var(--t2);color:var(--t2)}
+.bx{background:var(--gris);color:var(--t2)}.bv{background:var(--prim);color:#fff}
+.layout{display:flex;height:42mm;background:var(--fond);border:.75pt solid var(--gris)}
+.menu{width:32mm;background:var(--nav);padding:3mm;font-size:7pt;font-weight:600}
+.menu div{padding:1.2mm 1.5mm;margin-bottom:1mm}.menu .on{background:var(--prim);color:#fff}
+.zone{flex:1;padding:3mm;display:grid;grid-template-columns:repeat(4,1fr);gap:3mm}
+.zone div{background:var(--carte);border:.75pt solid var(--gris);border-top:5mm solid var(--nav)}
+ul{margin:0 0 2mm;padding-left:5mm}li{margin-bottom:.8mm}
+.ok{color:var(--prim);font-weight:700}.ko{color:var(--sec);font-weight:700}
+.cover{background:var(--fond);border-left:3mm solid var(--prim);padding:8mm 8mm 6mm;margin-bottom:4mm}
+.bar{display:flex;height:2mm;margin-top:4mm}.bar i{flex:1}
+small{color:var(--t2)}
+</style></head><body>
+
+<section class="page">
+<div class="cover">
+<small>CHARTE GRAPHIQUE · VERSION 2.0 · 2026</small>
+<h1>Plateforme de recommandation de villes</h1>
+<p class="lead">Référence visuelle du client JavaFX : couleurs, typographie, composants et mise en page. Elle s'applique aux écrans décrits dans <code>client.md</code>.</p>
+<div class="bar"><i style="background:#F7EDE9"></i><i style="background:#F2DECB"></i><i style="background:#FFFEFC;border:.75pt solid #E6DCD6"></i><i style="background:#A9573F"></i><i style="background:#6E3F3B"></i><i style="background:#3A312F"></i><i style="background:#6B5F5C"></i></div>
+</div>
+
+<h2>1. Principes</h2>
+<ul>
+<li><b>Chaleureux et sobre.</b> Teintes de brique, d'ocre et de pierre ; ni noir pur ni blanc pur en aplat.</li>
+<li><b>Les villes d'abord.</b> Les photographies et les données des cartes sont le contenu ; l'interface reste en retrait.</li>
+<li><b>Deux couleurs d'action, jamais interchangeables.</b> Primaire construit (recommander, créer, valider), Secondaire engage ou retire (battle, voter, répudier, désactiver).</li>
+<li><b>À plat.</b> Aucune ombre, aucun arrondi. Les zones se distinguent par la couleur, les cartes par un filet fin.</li>
+</ul>
+
+<h2>2. Couleurs</h2>
+<table>
+<tr><th>Rôle</th><th>Valeur</th><th>Usage</th><th>Contraste</th></tr>
+<tr><td><span class="sw" style="background:#F7EDE9"></span>Fond</td><td>#F7EDE9</td><td>Arrière-plan des écrans</td><td>Texte 1 : 11,0:1</td></tr>
+<tr><td><span class="sw" style="background:#F2DECB"></span>Navigation</td><td>#F2DECB</td><td>Menu latéral, zone image sans photo, badge « Active »</td><td>Texte 1 : 9,7:1</td></tr>
+<tr><td><span class="sw" style="background:#FFFEFC"></span>Carte</td><td>#FFFEFC</td><td>Surface des cartes, formulaires, fenêtres modales</td><td>Texte 1 : 12,5:1</td></tr>
+<tr><td><span class="sw" style="background:#A9573F"></span>Primaire</td><td>#A9573F</td><td>Actions constructives, entrée de menu active, badge « Vérifié »</td><td>Texte blanc : 5,1:1</td></tr>
+<tr><td><span class="sw" style="background:#6E3F3B"></span>Secondaire</td><td>#6E3F3B</td><td>Actions fortes, messages d'erreur</td><td>Texte blanc : 8,6:1</td></tr>
+<tr><td><span class="sw" style="background:#3A312F"></span>Texte 1</td><td>#3A312F</td><td>Titres, noms de villes, texte courant</td><td>—</td></tr>
+<tr><td><span class="sw" style="background:#6B5F5C"></span>Texte 2</td><td>#6B5F5C</td><td>Descriptions, métadonnées, boutons désactivés</td><td>Sur Fond : 5,3:1</td></tr>
+<tr><td><span class="sw" style="background:#E6DCD6"></span>Filet</td><td>#E6DCD6</td><td>Séparateurs, contour des cartes, badge « Archivée »</td><td>—</td></tr>
+</table>
+<p><small>Tous les textes respectent le contraste WCAG AA (4,5:1). Le texte d'un bouton Primaire ou Secondaire est toujours blanc (#FFFFFF, seule exception au « pas de blanc pur » car c'est un texte sur aplat coloré).</small></p>
+
+<h3>Variables CSS JavaFX (<code>styles.css</code>)</h3>
+<pre>.root { -fond:#F7EDE9; -nav:#F2DECB; -carte:#FFFEFC; -prim:#A9573F;
+        -sec:#6E3F3B; -t1:#3A312F; -t2:#6B5F5C; -filet:#E6DCD6;
+        -fx-font-family:"Public Sans"; -fx-background-color:-fond; }</pre>
+</section>
+
+<section class="page">
+<h2>3. Typographie</h2>
+<p>Une seule famille sans empattement : <b>Public Sans</b> (licence libre, à embarquer dans les ressources du client), repli sur la police sans empattement du système. Pas de seconde famille.</p>
+<table>
+<tr><th>Élément</th><th>Graisse</th><th>Taille</th><th>Usage</th></tr>
+<tr><td>Titre d'écran</td><td>ExtraBold</td><td>24 px</td><td>« Dashboard », nom de la ville dans le détail d'une carte</td></tr>
+<tr><td>Titre de carte</td><td>Bold</td><td>16 px</td><td>Titre d'une carte dans les listes</td></tr>
+<tr><td>Sous-titre</td><td>SemiBold</td><td>14 px</td><td>En-têtes de section, onglets</td></tr>
+<tr><td>Corps</td><td>Regular</td><td>13 px</td><td>Texte courant, champs de formulaire</td></tr>
+<tr><td>Bouton</td><td>SemiBold</td><td>12 px</td><td>Majuscules, 1 à 3 mots, sans point final</td></tr>
+<tr><td>Métadonnées</td><td>Regular</td><td>11 px</td><td>Pays, propriétaire, valeur, crédit de l'image, dates</td></tr>
+</table>
+
+<h2>4. Composants</h2>
+<div class="row">
+<div class="col">
+<h3>Carte de ville</h3>
+<div class="card"><div class="img">Image 16:9</div><div class="txt">
+<div class="t">Toulouse</div><div class="m">France · Propriétaire : alice</div>
+<div style="margin:2mm 0"><span class="badge ba">Active</span><span class="badge bv">Vérifié</span></div>
+<div class="m">Valeur : 12</div>
+<div style="margin-top:3mm"><span class="btn b1" style="margin:0">Recommander</span></div></div></div>
+<p style="margin-top:2mm"><small>Crédit de l'image toujours affiché sous la photo (RM-01).</small></p>
+</div>
+<div class="col">
+<h3>Boutons</h3>
+<p style="white-space:nowrap"><span class="btn b1">Recommander</span><span class="btn b2">Battle</span></p>
+<p><span class="btn b3">Détail</span><span class="btn b0">Recommander</span></p>
+<ul>
+<li><b>Primaire</b> : recommander, créer, valider, légitimer, authentifier, revendiquer, réactiver.</li>
+<li><b>Secondaire</b> : lancer une battle, voter, répudier, désactiver, se déconnecter.</li>
+<li><b>Tertiaire</b> (contour) : détail, annuler, retour.</li>
+<li><b>Désactivé</b> : Texte 2. Reflète l'aide visuelle du client ; le serveur reste seul juge.</li>
+<li>Un seul bouton Primaire par zone de décision. Hauteur 36 px.</li>
+</ul>
+<h3>Badges</h3>
+<p><span class="badge ba">Active</span><span class="badge bi">Inactive</span><span class="badge bx">Archivée</span><span class="badge bv">Vérifié</span></p>
+</div>
+</div>
+
+<h3>Messages</h3>
+<ul>
+<li><b>Erreur</b> (<code>ERROR|code|message</code>) : popup non bloquante, fond Carte, filet gauche Secondaire, texte Texte 1 ; le code reste en métadonnée.</li>
+<li><b>Confirmation</b> (déconnexion, revendication, authentification) : fenêtre modale sur fond Carte, bouton Annuler tertiaire et bouton d'action selon sa couleur.</li>
+</ul>
+<h3>Battle</h3>
+<ul>
+<li>Deux cartes face à face avec « VS » au centre, le nombre de votes en 16 px Bold et une jauge pleine en Primaire sur fond Filet.</li>
+<li>Compte à rebours <code>mm:ss</code> en SemiBold 14 px, indicatif : la clôture est décidée par le serveur.</li>
+</ul>
+</section>
+
+<section class="page">
+<h2>5. Mise en page</h2>
+<div class="layout"><div class="menu"><div class="on">Dashboard</div><div>Mes cartes</div><div>Explorer</div><div>Mes recommandations</div></div>
+<div class="zone"><div></div><div></div><div></div><div></div></div></div>
+<table style="margin-top:3mm">
+<tr><th>Élément</th><th>Valeur</th><th>Règle</th></tr>
+<tr><td>Menu latéral</td><td>190 px</td><td>Fond Navigation ; entrée active en Primaire. Entrées : Dashboard, Mes cartes, Explorer les cartes, Mes recommandations ; le profil s'ouvre depuis le pseudo en haut à droite.</td></tr>
+<tr><td>Zone de contenu</td><td>—</td><td>Fond Fond, grille adaptative de cartes</td></tr>
+<tr><td>Espacement</td><td>20 px</td><td>Entre cartes, horizontal et vertical</td></tr>
+<tr><td>Marge interne d'une carte</td><td>16 px</td><td>Bloc texte uniquement ; l'image est pleine largeur</td></tr>
+<tr><td>Filet</td><td>1 px</td><td>Couleur Filet ; pas d'ombre, pas d'arrondi</td></tr>
+<tr><td>Image</td><td>16:9</td><td>Format strict, aligné en haut de la carte, sans texte incrusté ; sans photo, aplat Navigation</td></tr>
+</table>
+
+<h2>6. Usages et interdits</h2>
+<div class="row">
+<div class="col"><h3 class="ok">Conforme</h3><ul>
+<li>Poser les cartes (Carte) sur le fond (Fond).</li>
+<li>Réserver Primaire aux actions constructives.</li>
+<li>Une seule famille de police.</li>
+<li>Respecter le ratio 16:9 et afficher le crédit de l'image.</li>
+<li>Indiquer un état (statut, désactivé) par le texte, pas par la seule couleur.</li></ul></div>
+<div class="col"><h3 class="ko">Non conforme</h3><ul>
+<li>Noir pur ou blanc pur en aplat de fond.</li>
+<li>Primaire pour une suppression ou une battle.</li>
+<li>Ombre portée, coin arrondi, dégradé.</li>
+<li>Filtre coloré ou texte incrusté sur une photographie.</li>
+<li>Texte 1 sur fond Primaire ou Secondaire.</li></ul></div>
+</div>
+</section>
+</body></html>
