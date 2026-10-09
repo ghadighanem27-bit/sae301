@@ -14,5 +14,5 @@ Ce dossier contient la spécification technique de la plateforme de recommandati
 | [`socket.md`](./socket.md) | Protocole applicatif (sockets TCP), gestion des erreurs, arrêt propre |
 | [`client.md`](./client.md) | Architecture du client Java/JavaFX : modèle, couche réseau, contrôleurs, tests |
 | [`diagramme-sequence.md`](./diagramme-sequence.md) | Diagramme de séquence du traitement d'une requête |
-| [`charte-graphique/`](./charte-graphique/charte-graphique-villes.pdf) | Identité visuelle |
+| [`charte-graphique/`](./charte-graphique/charte-graphique-villes.html) | Identité visuelle |
 | [`maquettage/`](./maquettage) | Maquettes des écrans du client (captures) |

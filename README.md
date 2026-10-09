@@ -47,7 +47,7 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 - [Cas d'utilisation](./docs/cas-dutilisation.md) : décisions du groupe sur les cas d'utilisation
 - [Diagramme de séquence](./docs/diagramme-sequence.md) : traitement d'une requête via sockets
 - [Présentation](./docs/presentation.md) : support de présentation
-- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.pdf) : identité visuelle
+- [Charte graphique](./docs/charte-graphique/charte-graphique-villes.html) : identité visuelle
 - [Maquettes](./docs/maquettage) : écrans du client
 
 ## Arborescence actuelle
@@ -65,7 +65,7 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
         ├── roles.md
         ├── socket.md
         ├── charte-graphique/
-        │   └── charte-graphique-villes.pdf
+        │   └── charte-graphique-villes.html
         └── maquettage/
 
 ## Compilation et lancement
