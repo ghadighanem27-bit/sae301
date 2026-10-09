@@ -78,7 +78,7 @@ Le serveur envoie aussi, sans requête préalable, des messages poussés. Ils ti
 | `ACTION\|type\|pseudo\|idCarte` | Une légitimation, revendication ou authentification acceptée |
 | `SERVER_SHUTDOWN` | Arrêt du serveur (voir section 5) |
 
-Il n'existe volontairement aucune commande d'arrêt côté client : l'arrêt est déclenché uniquement depuis la console du serveur (voir `architecture.md`, section 5.2). La déconnexion volontaire d'un client se fait par fermeture de sa socket.
+Il n'existe volontairement aucune commande d'arrêt côté client : l'arrêt est déclenché uniquement depuis la console du serveur (voir section 5 ci-dessous). La déconnexion volontaire d'un client se fait par fermeture de sa socket.
 
 ## 4. Gestion des Erreurs, Refus et Déconnexions
 

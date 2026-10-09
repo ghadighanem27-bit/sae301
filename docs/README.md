@@ -10,7 +10,7 @@ Ce dossier contient la spécification technique de la plateforme de recommandati
 | [`presentation.md`](./presentation.md) | Contexte, objectifs, périmètre et déroulement du projet |
 | [`regles-metier.md`](./regles-metier.md) | Règles `RM-xx` : cartes, comptes, recommandations, battles, légitimation, revendication, inactivation, blockchain, codes d'erreur, traçabilité avec les cas du cahier des charges |
 | [`cas-dutilisation.md`](./cas-dutilisation.md) | Cas d'utilisation côté serveur et côté utilisateur, diagramme des cas |
-| [`architecture.md`](./architecture.md) | Déploiement, modules du serveur C, modèle de concurrence, base de données, format des blocs, vérification, démarrage, restauration et arrêt |
+| [`architecture.md`](./architecture.md) | Déploiement, modules du serveur C, modèle de concurrence, base de données, format des blocs, vérification, démarrage, restauration et arborescence cible |
 | [`socket.md`](./socket.md) | Protocole applicatif (sockets TCP), gestion des erreurs, arrêt propre |
 | [`client.md`](./client.md) | Architecture du client Java/JavaFX : modèle, couche réseau, contrôleurs, tests |
 | [`diagramme-sequence.md`](./diagramme-sequence.md) | Diagramme de séquence du traitement d'une requête |

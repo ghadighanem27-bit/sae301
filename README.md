@@ -40,7 +40,7 @@ Le détail des responsabilités et les modalités de collaboration sont dans [`d
 Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs), dont l'index est [`docs/README.md`](./docs/README.md) :
 
 - [Rôles](./docs/roles.md) : répartition des rôles et organisation de l'équipe
-- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration, arrêt propre et arborescence cible
+- [Architecture](./docs/architecture.md) : déploiement, modules du serveur, modèle de concurrence, schéma de la base, format des blocs, vérification de la blockchain, démarrage, restauration et arborescence cible
 - [Client](./docs/client.md) : architecture du client Java/JavaFX
 - [Socket](./docs/socket.md) : protocole de communication et gestion des erreurs
 - [Règles métier](./docs/regles-metier.md) : règles retenues (cartes, battles, légitimation, revendication, authentification) et cas d'erreur
