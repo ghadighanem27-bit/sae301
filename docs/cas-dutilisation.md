@@ -2,6 +2,8 @@
 
 Ce document décrit les cas d'utilisation de la plateforme de recommandations de villes. Il reprend les cas du cahier des charges, précisés par les choix d'architecture du serveur et du client. Le serveur fait autorité : toutes les règles ci-dessous sont appliquées côté serveur, le client ne fait que demander des actions et afficher les résultats.
 
+Les cas sont regroupés par acteur (serveur au §4, utilisateur au §5, traitement des demandes au §6) ; leur numérotation suit la vue d'ensemble et ne suit donc pas strictement l'ordre du document.
+
 ## 1. Acteurs
 
 | Acteur | Description |
@@ -9,6 +11,7 @@ Ce document décrit les cas d'utilisation de la plateforme de recommandations de
 | **Utilisateur** | Utilisateur humain connecté via le client JavaFX, identifié par son pseudo et protégé par un mot de passe. |
 | **Serveur** | Processus C unique et multi-thread. Il valide les actions, mine les blocs et les sauvegarde dans PostgreSQL. |
 | **Administrateur** | Personne qui démarre le serveur et agit depuis sa **console** (arrêt, vérification de la blockchain, reconstruction des tables dérivées). Aucun client ne peut effectuer ces actions. |
+| **Timer du serveur** | Thread interne du serveur qui clôture les battles échues (UC13). Les blocs qu'il produit ont pour auteur `SERVEUR`. |
 
 ## 2. Vue d'ensemble
 
@@ -72,12 +75,15 @@ flowchart LR
     UC20 -. include .-> UC19
     UC21 -. include .-> UC19
     T([Timer du serveur]) --- UC13
+    S([Serveur]) --- UC06
+    S --- UC18
+    S --- UC19
 ```
 
 ## 3. Règles transverses
 
 - **Blockchain privée :** un seul serveur, SHA-256, preuve de travail de **difficulté 4** (le hash commence par quatre zéros hexadécimaux).
-- **Une action validée, un bloc :** seules les actions validées sont inscrites, chacune dans son propre bloc. Un refus intervient toujours **avant** le minage : aucun bloc n'est créé, l'état n'est pas modifié et aucun message n'est envoyé aux autres clients. Rien n'est jamais supprimé de la blockchain.
+- **Une action validée, un bloc :** seules les actions validées sont inscrites, chacune dans son propre bloc. Un refus de validation intervient toujours **avant** le minage : aucun bloc n'est créé, l'état n'est pas modifié et aucun message n'est envoyé aux autres clients. Seul un échec d'écriture en base (500) survient après le minage : le bloc miné est alors abandonné, avec les mêmes effets (aucun bloc ajouté à la chaîne, état inchangé). Rien n'est jamais supprimé de la blockchain.
 - **Auteur des actions :** l'auteur de chaque action est le pseudo du client connecté, enregistré dans le bloc. Les blocs produits par le serveur (genesis, résultat et relance de battle) ont pour auteur le pseudo réservé `SERVEUR` (RM-07).
 - **Statuts d'une carte :** `ACTIVE`, `INACTIVE` ou `ARCHIVEE` (RM-06). `INACTIVE` est une désactivation volontaire du propriétaire, réversible (UC20, UC21). L'archivage est définitif.
 - **Immuabilité :** une fois créée, les données descriptives d'une carte (titre, ville, pays, description, image et crédit de l'image) ne sont plus modifiables. Seuls le propriétaire, le statut, le nombre de recommandations et le badge évoluent, par les actions décrites ci-dessous.
@@ -150,7 +156,7 @@ Ce jeu de codes est exclusif (RM-31) et l'ordre des contrôles est celui de RM-2
 - **Scénario nominal :**
   1. Le serveur arrête d'accepter les connexions (la socket d'écoute est fermée, le port est libéré). Les nouvelles tentatives reçoivent 503.
   2. Il envoie `SERVER_SHUTDOWN` à chaque client connecté.
-  3. Chaque thread client termine sa requête en cours, y compris un minage déjà lancé, puis ferme sa socket.
+  3. Chaque thread client termine sa requête en cours, y compris un minage déjà lancé, puis ferme sa socket. Toute nouvelle requête reçue entre-temps est refusée par `ERROR|503|Serveur en cours d'arrêt`. Le client fermant sa socket dès la réception de `SERVER_SHUTDOWN`, la réponse d'une requête en cours peut ne pas lui parvenir : l'action reste valide dans la blockchain et `GET_CONTEXT` la restitue à la reconnexion.
   4. Les threads timer et console s'arrêtent. Les battles encore ouvertes ne sont **pas** résolues de force : elles reprendront au redémarrage.
   5. Le serveur attend la fin de l'écriture en cours (aucun bloc n'est laissé à moitié inscrit), puis ferme la connexion PostgreSQL.
   6. Il libère la mémoire (blockchain, état, table des clients) et détruit les verrous, puis quitte avec le code 0.
@@ -177,10 +183,11 @@ Ce jeu de codes est exclusif (RM-31) et l'ordre des contrôles est celui de RM-2
 - **Préconditions :** le client connaît l'adresse IP et le port du serveur, et le serveur est démarré.
 - **Scénario nominal :**
   1. L'utilisateur saisit l'adresse IP, le port, son pseudo et son mot de passe.
-  2. Le client ouvre la socket TCP de façon asynchrone, sans figer l'interface, puis envoie `LOGIN|pseudo|motDePasse`.
-  3. Le serveur accepte la connexion si la limite de 20 utilisateurs n'est pas atteinte.
-  4. Le serveur vérifie le pseudo et le mot de passe.
-  5. Le serveur exécute UC06 et le client affiche son tableau de bord.
+  2. Le client ouvre la socket TCP de façon asynchrone, sans figer l'interface.
+  3. Le serveur accepte la connexion si la limite de 20 utilisateurs n'est pas atteinte (sinon il répond aussitôt 503, avant tout `LOGIN`).
+  4. Le client envoie `LOGIN|pseudo|motDePasse`.
+  5. Le serveur vérifie le pseudo et le mot de passe.
+  6. Le client envoie `GET_CONTEXT`, le serveur exécute UC06 et le client affiche son tableau de bord.
 - **Inscription :** un nouvel utilisateur crée d'abord son compte par `REGISTER|pseudo|motDePasse` (écran d'inscription), puis se connecte par `LOGIN`. Le serveur vérifie le pseudo et le mot de passe (RM-07), stocke le mot de passe haché avec un sel et répond `OK_REGISTER`. La création d'un compte n'est **pas** inscrite dans la blockchain (RM-09) et un `LOGIN` avec un pseudo inconnu ne crée aucun compte.
 - **Règles :**
   - un mot de passe est obligatoire pour se connecter ;
@@ -198,7 +205,7 @@ Ce jeu de codes est exclusif (RM-31) et l'ordre des contrôles est celui de RM-2
 
 - **Acteur :** Serveur
 - **Déclenchement :** après un `LOGIN` accepté, par la requête `GET_CONTEXT`.
-- **Scénario nominal :** le serveur extrait de l'état en mémoire, qui est exactement le résultat du parcours de la blockchain, le contexte de l'utilisateur : cartes créées et possédées, recommandations données et reçues, battles en cours ou terminées, légitimations, revendications et authentifications associées.
+- **Scénario nominal :** le serveur extrait de l'état en mémoire, qui est exactement le résultat du parcours de la blockchain, le contexte de l'utilisateur : cartes créées et possédées, recommandations données et reçues, battles en cours ou terminées, votes qu'il y a donnés, légitimations, revendications et authentifications associées.
 - **Cas particulier :** un utilisateur sans aucune donnée reçoit un contexte vide.
 - **Remarque :** les consultations ne créent aucun bloc et n'attendent pas les écritures en cours.
 
@@ -282,6 +289,7 @@ Ce jeu de codes est exclusif (RM-31) et l'ordre des contrôles est celui de RM-2
   - un seul vote par utilisateur et par battle ;
   - aucun nombre minimum de votants ;
   - tous les utilisateurs connectés peuvent voter, sauf les propriétaires courants des deux cartes engagées (la propriété ne peut pas changer pendant une battle, RM-15 et RM-20) ;
+  - un propriétaire ne vote pas dans la battle de sa carte pour ne pas se voter lui-même ; la recommandation de sa propre carte reste permise (RM-10) car elle est limitée à un point par carte (UC08) ;
   - la clôture est décidée par le serveur. Le compte à rebours affiché par le client est indicatif.
 - **Erreurs :**
   - 409 « Vote déjà enregistré » ;
@@ -311,11 +319,12 @@ Le serveur applique la première ligne dont la condition est vraie (RM-16) :
   3. une recommandation transférée se comporte ensuite comme une recommandation directe (son auteur peut la répudier) ;
   4. elle reste `ACTIVE` et conserve son propriétaire, ses légitimations et son authentification.
 - **Effets pour la carte perdante :**
-  1. ses recommandations sont transférées, sa valeur tombe à 0 ;
+  1. ses recommandations actives prennent fin (celles dont l'auteur recommandait déjà la gagnante ne sont pas recréées), sa valeur tombe à 0 ;
   2. elle est **archivée**, définitivement ;
   3. son badge « Vérifié » est retiré ;
-  4. elle reste consultable avec son historique, mais ne peut plus être recommandée, engagée dans une battle, légitimée, revendiquée, authentifiée (422). Ses légitimations et revendications passées restent dans l'historique sans donner de droit.
+  4. elle reste consultable avec son historique, mais ne peut plus être recommandée, engagée dans une battle, légitimée, revendiquée, authentifiée (422), ni répudiée (aucune recommandation active : 409). Ses légitimations et revendications passées restent dans l'historique sans donner de droit.
 - **Blockchain :** chaque fin de battle est inscrite dans un bloc `RESULTAT_BATTLE` portant son `type_fin` (la nouvelle battle d'une égalité est inscrite dans un bloc `RELANCER_BATTLE`). Aucun bloc précédent n'est supprimé.
+- **Diffusion :** les clients sont informés par les messages poussés décrits dans `socket.md` §3 : `BATTLE` de clôture, `REC` des recommandations terminées ou créées, `CARD` des deux cartes, `USER` des propriétaires dont la valeur change, et `BATTLE` de la nouvelle battle en cas d'égalité.
 
 ### UC14. Demander une légitimation
 
@@ -338,7 +347,7 @@ Le serveur applique la première ligne dont la condition est vraie (RM-16) :
   2. Le serveur contrôle la « transaction » : le demandeur est légitimé, n'est pas déjà propriétaire, la carte est active et n'est engagée dans aucune battle en cours (la propriété ne change pas pendant une battle, RM-20). Il n'y a aucune contrepartie.
   3. Le demandeur devient propriétaire de la carte. Le créateur reste inchangé, et l'ancien propriétaire est conservé dans l'historique.
   4. L'action est inscrite en blockchain. Les cartes possédées des deux utilisateurs sont mises à jour.
-- **Règles :** une carte peut être revendiquée plusieurs fois au fil du temps.
+- **Règles :** une carte peut être revendiquée plusieurs fois au fil du temps. Le changement de propriétaire n'affecte ni le badge « Vérifié » ni les légitimations existantes : seule la perte d'une battle retire le badge.
 - **Erreurs :** une modalité non remplie entraîne un refus : le propriétaire ne change pas et aucun bloc n'est créé.
   - 403 : non légitimé pour cette carte ;
   - 409 : déjà propriétaire, ou carte engagée dans une battle en cours (« Battle déjà en cours ») ;
@@ -454,3 +463,4 @@ Le serveur applique la première ligne dont la condition est vraie (RM-16) :
 - Blockchain distribuée sur plusieurs serveurs.
 - Modification d'une carte après sa création.
 - Arrêt du serveur ou vérification de la blockchain depuis un client.
+- Partage ciblé d'une carte à un autre utilisateur (mécanisme facultatif du cahier des charges, non implémenté).
