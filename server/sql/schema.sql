@@ -1,7 +1,6 @@
--- Schema of the platform (docs/architecture.md, section 3). Safe to run several times.
--- Only `blockchain`, `utilisateur` and `compte` are primary data; the other tables are rebuilt from the chain.
+-- Seulement blockchain, utilisateur and compte sont des données essentielles et irremplaçables, les autres tables sont reconstruites en lisant les données de la table blockchain.
 
--- Create an enum type only if it does not exist yet (CREATE TYPE has no IF NOT EXISTS).
+-- Crée un type énuméré uniquement s'il n'existe pas encore
 DO $$ BEGIN
     CREATE TYPE statut_carte AS ENUM ('ACTIVE', 'INACTIVE', 'ARCHIVEE');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -27,7 +26,7 @@ CREATE TABLE IF NOT EXISTS utilisateur (
     pseudo VARCHAR(32) PRIMARY KEY
 );
 
--- hash_mdp: SHA-256 of salt+password in hex; sel: 16 random bytes in hex.
+-- hash_mdp signifie SHA-256 du sel + mot de passe en hexadécimal
 CREATE TABLE IF NOT EXISTS compte (
     pseudo   VARCHAR(32) PRIMARY KEY REFERENCES utilisateur(pseudo) ON DELETE CASCADE,
     hash_mdp CHAR(64)    NOT NULL,
@@ -47,7 +46,7 @@ CREATE TABLE IF NOT EXISTS carte (
     description        VARCHAR(400)  NOT NULL,
     nb_recommandations INT           NOT NULL DEFAULT 0 CHECK (nb_recommandations >= 0),
     bloc_creation      INT           NOT NULL UNIQUE REFERENCES blockchain(id_bloc),
-    -- Image and credit are both filled or both empty.
+    -- L'image et le crédit sont soit tous les deux remplis, soit tous les deux vides.
     CHECK ((image_url IS NULL) = (credit_image IS NULL))
 );
 
@@ -80,7 +79,7 @@ CREATE TABLE IF NOT EXISTS revendication (
     id_carte INT         NOT NULL REFERENCES carte(id_carte)
 );
 
--- bloc_fin IS NULL: the authentication is still valid.
+-- bloc_fin IS NULL : l'authentification est toujours valide.
 CREATE TABLE IF NOT EXISTS authentification (
     id_carte INT         PRIMARY KEY REFERENCES carte(id_carte),
     pseudo   VARCHAR(32) NOT NULL REFERENCES utilisateur(pseudo),
@@ -88,7 +87,7 @@ CREATE TABLE IF NOT EXISTS authentification (
     bloc_fin INT         REFERENCES blockchain(id_bloc)
 );
 
--- bloc_fin IS NULL: the recommendation is active.
+-- bloc_fin IS NULL : la recommandation est active.
 CREATE TABLE IF NOT EXISTS recommandation (
     bloc_creation INT         NOT NULL REFERENCES blockchain(id_bloc),
     pseudo        VARCHAR(32) NOT NULL REFERENCES utilisateur(pseudo),
@@ -97,7 +96,7 @@ CREATE TABLE IF NOT EXISTS recommandation (
     PRIMARY KEY (bloc_creation, pseudo, id_carte)
 );
 
--- Partial unique index: a user can have only one ACTIVE recommendation per card.
+-- Index unique partiel : un utilisateur ne peut avoir qu'une seule recommandation ACTIVE par carte.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_recommandation_active
     ON recommandation (pseudo, id_carte) WHERE bloc_fin IS NULL;
 
@@ -109,6 +108,6 @@ CREATE TABLE IF NOT EXISTS vote (
     PRIMARY KEY (id_battle, pseudo)
 );
 
--- Speed-up indexes (optional): "my cards" and "active recommendations of a card".
+-- Index d'accélération (optionnels) : « mes cartes » et « recommandations actives d'une carte ».
 CREATE INDEX IF NOT EXISTS ix_carte_proprietaire ON carte (proprietaire);
 CREATE INDEX IF NOT EXISTS ix_recommandation_carte ON recommandation (id_carte) WHERE bloc_fin IS NULL;
