@@ -95,13 +95,25 @@ RecommandationsResultat recommandations_repudier(Recommandations *r,
 {
     return traiter(r, connexion, carte, REPUDIER);
 }
-size_t recommandations_actives(Recommandations *r, uint64_t id)
+size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t id)
 {
-    Recommandation *p;
+    const Recommandation *p, *q;
     size_t n = 0;
     if (!r) return 0;
+    for (p = r->liste; p; p = p->suivante) {
+        if (!p->active || p->carte_id != id) continue;
+        for (q = r->liste; q != p; q = q->suivante)
+            if (q->active && q->carte_id == id && !strcmp(q->auteur, p->auteur)) break;
+        if (q == p) ++n;
+    }
+    return n;
+}
+size_t recommandations_actives(Recommandations *r, uint64_t id)
+{
+    size_t n;
+    if (!r) return 0;
     CRYPTO_THREAD_read_lock(r->verrou);
-    for (p = r->liste; p; p = p->suivante) if (p->active && p->carte_id == id) ++n;
+    n = recommandations_actives_verrouillees(r, id);
     CRYPTO_THREAD_unlock(r->verrou);
     return n;
 }

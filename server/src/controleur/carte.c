@@ -8,6 +8,7 @@ struct Carte {
     uint64_t id;
     CarteStatut statut;
     char auteur[33];
+    char proprietaire[33];
     char titre[241], ville[241], pays[241], description[1601];
     char image_url[801], credit_image[401];
 };
@@ -254,6 +255,7 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur,
     carte->id = compteur->prochain_id;
     carte->statut = ACTIVE;
     strcpy(carte->auteur, auteur);
+    strcpy(carte->proprietaire, auteur);
     strcpy(carte->titre, c->titre); strcpy(carte->ville, c->ville);
     strcpy(carte->pays, c->pays); strcpy(carte->description, c->description);
     strcpy(carte->image_url, c->image_url); strcpy(carte->credit_image, c->credit_image);
@@ -298,13 +300,20 @@ CarteVue carte_lire(const Carte *c)
 {
     CarteVue v = {0};
     if (!c) return v;
-    v.id = c->id; v.createur = c->auteur; v.proprietaire = c->auteur; v.statut = c->statut;
+    v.id = c->id; v.createur = c->auteur; v.proprietaire = c->proprietaire; v.statut = c->statut;
     v.champs.titre = c->titre; v.champs.ville = c->ville; v.champs.pays = c->pays;
     v.champs.description = c->description; v.champs.image_url = c->image_url;
     v.champs.credit_image = c->credit_image;
     return v;
 }
 void carte_detruire(Carte *c) { free(c); }
+
+int carte_appliquer_proprietaire(Carte *c, const char *proprietaire)
+{
+    if (!c || !auteur_valide(proprietaire)) return 0;
+    memmove(c->proprietaire, proprietaire, strlen(proprietaire) + 1);
+    return 1;
+}
 
 const char *carte_nom_statut(CarteStatut s)
 {
