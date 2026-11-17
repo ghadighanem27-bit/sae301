@@ -58,7 +58,9 @@ int carte_action_autorisee(CarteStatut statut, CarteAction action);
  * Authorization and RM-22/battle rules remain the caller's responsibility.
  * ARCHIVEE cannot leave its final state. No descriptive setters exist. */
 int carte_appliquer_statut(Carte *carte, CarteStatut statut);
+/* Projection du proprietaire apres une action validee et enregistree ailleurs.
+ * Sous le verrou d'etat partage. Ne realise ni transfert ni autorisation. */
+int carte_appliquer_proprietaire(Carte *carte, const char *proprietaire);
 const char *carte_nom_statut(CarteStatut statut);
-/* RM-12 and RM-21: other modules calculate value and badge from their own
- * recorded state, using carte_lire().id. This module invents neither result. */
+/* RM-12: voir controleur/valeur.h. RM-21 reste externe a ce module. */
 #endif

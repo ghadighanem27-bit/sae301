@@ -39,8 +39,11 @@ RecommandationsResultat recommandations_recommander(Recommandations *r,
     Connexion connexion, const Carte *carte);
 RecommandationsResultat recommandations_repudier(Recommandations *r,
     Connexion connexion, const Carte *carte);
-/* Input to RM-12 only: no card value formula implemented. */
+/* Nombre d'auteurs distincts actifs ; la formule RM-12 est dans valeur.c. */
 size_t recommandations_actives(Recommandations *r, uint64_t carte_id);
+/* Lecture sans prise de verrou pour RM-12/13 : l'appelant DOIT detenir
+ * le verrou d'etat partage pendant toute la lecture cartes + recommandations. */
+size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t carte_id);
 /* State restoration ONLY from validated chain/state, before serving clients.
  * Feed every historical recommendation, with its CURRENT card and active flag.
  * This also permits restoring a recommendation already transferred by RM-17
