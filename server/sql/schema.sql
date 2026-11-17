@@ -107,7 +107,3 @@ CREATE TABLE IF NOT EXISTS vote (
     bloc      INT         NOT NULL UNIQUE REFERENCES blockchain(id_bloc),
     PRIMARY KEY (id_battle, pseudo)
 );
-
--- Index d'accélération (optionnels) : « mes cartes » et « recommandations actives d'une carte ».
-CREATE INDEX IF NOT EXISTS ix_carte_proprietaire ON carte (proprietaire);
-CREATE INDEX IF NOT EXISTS ix_recommandation_carte ON recommandation (id_carte) WHERE bloc_fin IS NULL;
