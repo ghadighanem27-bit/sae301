@@ -5,7 +5,7 @@
 #define TAILLE_DATA 1024
 #define TAILLE_RAISON 64
 
-/* Un bloc de la chaine */
+/* One block of the chain */
 typedef struct Bloc {
     long id_bloc;
     long horodatage;
@@ -16,7 +16,7 @@ typedef struct Bloc {
     struct Bloc *suivant;
 } Bloc;
 
-/* La chaine : une liste chainee de blocs */
+/* The chain: a linked list of blocks */
 typedef struct {
     Bloc *premier;
     Bloc *dernier;
@@ -24,29 +24,62 @@ typedef struct {
     int difficulte;
 } Blockchain;
 
-/* Resultat de la verification */
+/* Result of the chain verification */
 typedef struct {
     int valide;
     long id_invalide;
     char raison[TAILLE_RAISON];
 } ResultatVerif;
 
-/* Calcule le hash d'un bloc, retourne 0 si ok et -1 si le texte est trop long */
+/**
+ * Computes the SHA-256 hash of a block
+ *
+ * @param bloc the block to hash
+ * @param resultat output buffer for the hash (at least 65 chars)
+ * @return 0 on success, -1 if the text to hash is too long
+ */
 int calculer_hash(const Bloc *bloc, char *resultat);
 
-/* Cree la chaine avec son bloc genesis */
+/**
+ * Creates the chain with its genesis block
+ *
+ * @param bc the chain to initialize
+ * @param difficulte number of leading zeros required in a hash
+ * @return 0 on success, -1 on error
+ */
 int bc_initialiser(Blockchain *bc, int difficulte);
 
-/* Cree et mine un bloc, sans l'ajouter a la chaine */
+/**
+ * Creates and mines a block, without adding it to the chain
+ *
+ * @param bc the chain the block will follow
+ * @param data the action stored in the block
+ * @param horodatage creation time of the block
+ * @return the mined block, or NULL on error
+ */
 Bloc *bc_creer_bloc(const Blockchain *bc, const char *data, long horodatage);
 
-/* Ajoute un bloc deja mine a la fin de la chaine */
+/**
+ * Adds an already mined block at the end of the chain
+ *
+ * @param bc the chain
+ * @param bloc the mined block to add
+ */
 void bc_ajouter_bloc(Blockchain *bc, Bloc *bloc);
 
-/* Verifie toute la chaine et indique le premier bloc invalide */
+/**
+ * Verifies the whole chain and reports the first invalid block
+ *
+ * @param bc the chain to verify
+ * @return a result with the validity, the invalid block id and the reason
+ */
 ResultatVerif bc_verifier(const Blockchain *bc);
 
-/* Libere tous les blocs */
+/**
+ * Frees all the blocks of the chain
+ *
+ * @param bc the chain to free
+ */
 void bc_liberer(Blockchain *bc);
 
 #endif
