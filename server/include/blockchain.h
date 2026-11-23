@@ -1,57 +1,52 @@
-#include <stdint.h>
-#include <stdbool.h>
-#include "blockchain.h"
-#include "sha256.h"
-#include <stdio.h>
-#include <inttypes.h>
+#ifndef BLOCKCHAIN_H
+#define BLOCKCHAIN_H
 
-#define HASH_LENGTH 64 // Longueur d'un hash SHA-256 en hexadécimal (64 caractères)
-#define MAX_DATA_SIZE 1024 // Taille maximale du champ data
+#define TAILLE_HASH 64
+#define TAILLE_DATA 1024
+#define TAILLE_RAISON 64
 
-typedef struct Block {
-    uint64_t id_bloc;
-    int64_t timestamp;
-    char data[MAX_DATA_SIZE];
-    char prev_hash[HASH_LENGTH + 1];
-    uint64_t nonce;
-    char hash[HASH_LENGTH + 1];
-    struct Block *next;
-} Block;
+/* Un bloc de la chaine */
+typedef struct Bloc {
+    long id_bloc;
+    long horodatage;
+    char data[TAILLE_DATA];
+    char prev_hash[TAILLE_HASH + 1];
+    long nonce;
+    char hash[TAILLE_HASH + 1];
+    struct Bloc *suivant;
+} Bloc;
 
-void compute_block_hash(Block *block, char output_hash[HASH_LENGTH + 1]) {
-    char texte_a_hacher[MAX_DATA_SIZE + 256];
-    int taille = sprintf(texte_a_hacher, "%lu|%ld|%s|%s|%lu", block->id_bloc, block->timestamp, block->data, block->prev_hash, block->nonce);
+/* La chaine : une liste chainee de blocs */
+typedef struct {
+    Bloc *premier;
+    Bloc *dernier;
+    long taille;
+    int difficulte;
+} Blockchain;
 
-    SHA256_CTX ctx;
-    unsigned char hash_binaire[32];
+/* Resultat de la verification */
+typedef struct {
+    int valide;
+    long id_invalide;
+    char raison[TAILLE_RAISON];
+} ResultatVerif;
 
-    sha256_init(&ctx);
-    sha256_update(&ctx, (unsigned char *)texte_a_hacher, taille);
-    sha256_final(&ctx, hash_binaire);
+/* Calcule le hash d'un bloc, retourne 0 si ok et -1 si le texte est trop long */
+int calculer_hash(const Bloc *bloc, char *resultat);
 
-    for (int i = 0; i < 32; i++) {
-        sprintf(&output_hash[i * 2], "%02x", hash_binaire[i]);
-    }
-    output_hash[64] = '\0';
-}
+/* Cree la chaine avec son bloc genesis */
+int bc_initialiser(Blockchain *bc, int difficulte);
 
-// fonction qui vérifie si le hash commence par 'difficulte' zéros
-bool has_valid_pow(char hash[HASH_LENGTH + 1], int difficulte) {
-    for (int i = 0; i < difficulte; i++) {
-        if (hash[i] != '0') {
-            return false;
-        }
-    }
-    return true;
-}
+/* Cree et mine un bloc, sans l'ajouter a la chaine */
+Bloc *bc_creer_bloc(const Blockchain *bc, const char *data, long horodatage);
 
-// fait tourner le nonce jusqu'à trouver un hash valide
-void mine_block(Block *block, int difficulte) {
-    block->nonce = 0;
-    compute_block_hash(block, block->hash);
+/* Ajoute un bloc deja mine a la fin de la chaine */
+void bc_ajouter_bloc(Blockchain *bc, Bloc *bloc);
 
-    while (!has_valid_pow(block->hash, difficulte)) {
-        block->nonce++;
-        compute_block_hash(block, block->hash);
-    }
-}
+/* Verifie toute la chaine et indique le premier bloc invalide */
+ResultatVerif bc_verifier(const Blockchain *bc);
+
+/* Libere tous les blocs */
+void bc_liberer(Blockchain *bc);
+
+#endif
