@@ -7,6 +7,7 @@
 struct Carte {
     uint64_t id;
     CarteStatut statut;
+    int en_battle, verifiee;
     char auteur[33];
     char proprietaire[33];
     char titre[241], ville[241], pays[241], description[1601];
@@ -254,6 +255,7 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur,
     if (!carte) return CARTES_MEMOIRE;
     carte->id = compteur->prochain_id;
     carte->statut = ACTIVE;
+    carte->en_battle = 0; carte->verifiee = 0;
     strcpy(carte->auteur, auteur);
     strcpy(carte->proprietaire, auteur);
     strcpy(carte->titre, c->titre); strcpy(carte->ville, c->ville);
@@ -301,6 +303,7 @@ CarteVue carte_lire(const Carte *c)
     CarteVue v = {0};
     if (!c) return v;
     v.id = c->id; v.createur = c->auteur; v.proprietaire = c->proprietaire; v.statut = c->statut;
+    v.verifiee = c->verifiee;
     v.champs.titre = c->titre; v.champs.ville = c->ville; v.champs.pays = c->pays;
     v.champs.description = c->description; v.champs.image_url = c->image_url;
     v.champs.credit_image = c->credit_image;
@@ -310,7 +313,7 @@ void carte_detruire(Carte *c) { free(c); }
 
 int carte_appliquer_proprietaire(Carte *c, const char *proprietaire)
 {
-    if (!c || !auteur_valide(proprietaire)) return 0;
+    if (!c || c->en_battle || !auteur_valide(proprietaire)) return 0;
     memmove(c->proprietaire, proprietaire, strlen(proprietaire) + 1);
     return 1;
 }
@@ -323,7 +326,18 @@ const char *carte_nom_statut(CarteStatut s)
 int carte_appliquer_statut(Carte *c, CarteStatut s)
 {
     if (!c || !carte_nom_statut(s) || (c->statut == ARCHIVEE && s != ARCHIVEE)) return 0;
+    if (c->en_battle && s != ACTIVE) return 0;
     c->statut = s;
+    if (s == ARCHIVEE) c->verifiee = 0;
+    return 1;
+}
+
+void carte_reserver_battle(Carte *c, int reservee) { if (c) c->en_battle = !!reservee; }
+int carte_en_battle(const Carte *c) { return c && c->en_battle; }
+int carte_appliquer_verification(Carte *c, int verifiee)
+{
+    if (!c || c->statut == ARCHIVEE) return 0;
+    c->verifiee = !!verifiee;
     return 1;
 }
 int carte_action_autorisee(CarteStatut s, CarteAction a)

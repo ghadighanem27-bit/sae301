@@ -28,6 +28,7 @@ typedef struct {
     const char *createur, *proprietaire;
     CarteStatut statut;
     CarteChamps champs;
+    int verifiee;
 } CarteVue;
 
 /* Return nonzero ONLY after actual mining/persistence has succeeded.
@@ -61,6 +62,10 @@ int carte_appliquer_statut(Carte *carte, CarteStatut statut);
 /* Projection du proprietaire apres une action validee et enregistree ailleurs.
  * Sous le verrou d'etat partage. Ne realise ni transfert ni autorisation. */
 int carte_appliquer_proprietaire(Carte *carte, const char *proprietaire);
+/* Projection sous le verrou partage ; reserve la carte pendant une battle. */
+void carte_reserver_battle(Carte *carte, int reservee);
+int carte_en_battle(const Carte *carte);
+int carte_appliquer_verification(Carte *carte, int verifiee);
 const char *carte_nom_statut(CarteStatut statut);
 /* RM-12: voir controleur/valeur.h. RM-21 reste externe a ce module. */
 #endif

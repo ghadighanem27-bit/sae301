@@ -44,6 +44,10 @@ size_t recommandations_actives(Recommandations *r, uint64_t carte_id);
 /* Lecture sans prise de verrou pour RM-12/13 : l'appelant DOIT detenir
  * le verrou d'etat partage pendant toute la lecture cartes + recommandations. */
 size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t carte_id);
+/* Projection RM-17 sans allocation ni persistance, sous verrou d'ecriture.
+ * Les anciens blocs restent intacts ; les doublons actifs sont fusionnes. */
+void recommandations_transferer_verrouillees(Recommandations *r,
+    uint64_t perdante, uint64_t gagnante);
 /* State restoration ONLY from validated chain/state, before serving clients.
  * Feed every historical recommendation, with its CURRENT card and active flag.
  * This also permits restoring a recommendation already transferred by RM-17

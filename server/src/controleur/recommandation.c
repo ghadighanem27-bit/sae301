@@ -117,6 +117,18 @@ size_t recommandations_actives(Recommandations *r, uint64_t id)
     CRYPTO_THREAD_unlock(r->verrou);
     return n;
 }
+
+void recommandations_transferer_verrouillees(Recommandations *r,
+    uint64_t perdante, uint64_t gagnante)
+{
+    Recommandation *p;
+    if (!r || perdante == gagnante) return;
+    for (p = r->liste; p; p = p->suivante) {
+        if (!p->active || p->carte_id != perdante) continue;
+        if (active(r, p->auteur, gagnante)) p->active = 0;
+        else p->carte_id = gagnante;
+    }
+}
 RecommandationsResultat recommandations_restaurer(Recommandations *r,
     const char *auteur, uint64_t id, int est_active)
 {
