@@ -15,7 +15,6 @@ typedef struct { unsigned verifies, echecs; } Bilan;
 } while (0)
 
 int scenario_verifier(Bilan *, int condition, const char *attendu, const char *fichier, int ligne);
-int scenarios(void);
 int scenario_cartes(Simulation *, Bilan *);
 int scenario_comptes(Simulation *, Bilan *);
 int scenario_recommandations(Simulation *, Bilan *);

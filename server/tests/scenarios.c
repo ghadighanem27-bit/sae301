@@ -14,7 +14,7 @@ int scenario_verifier(Bilan *bilan, int condition, const char *attendu,
 }
 
 /* Run every group, stop on failure and always release the shared fixture. */
-int scenarios(void)
+static int scenarios(void)
 {
     static int (*const groupes[])(Simulation *, Bilan *) = {
         scenario_cartes,
@@ -36,8 +36,7 @@ int scenarios(void)
     if (!s) return 0;
     s->silencieux = 1;
     s->verrou = CRYPTO_THREAD_lock_new();
-    puts("\nSCENARIOS RM-01 A RM-21 - chaque ligne indique le resultat attendu.\n"
-        "Execution isolee : votre partie manuelle reste intacte.");
+    puts("\nSCENARIOS RM-01 A RM-21 - chaque ligne indique le resultat attendu.");
     if (!s->verrou) bilan.echecs = 1;
     else for (i = 0; i < sizeof groupes / sizeof *groupes; ++i)
         if (!groupes[i](s, &bilan)) break;
@@ -47,4 +46,10 @@ int scenarios(void)
     if (s->verrou) CRYPTO_THREAD_lock_free(s->verrou);
     free(s);
     return bilan.echecs == 0;
+}
+
+/* Run integration scenarios automatically, without an interactive terminal. */
+int main(void)
+{
+    return scenarios() ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -37,7 +37,6 @@ typedef struct {
     size_t nombre_comptes;
 } Simulation;
 
-const char *pseudo_courant(const Simulation *s);
 int trouver_compte(void *ctx, const char *cle, Compte *sortie);
 ComptesResultat inscrire(Simulation *s, const char *pseudo, const char *mdp);
 Connexion connexion(Simulation *s, const char *pseudo);

@@ -12,10 +12,6 @@ int comptes_session(Comptes *sessions, Connexion id, char pseudo[33])
     return 1;
 }
 
-/* Return the current account name or the disconnected label. */
-const char *pseudo_courant(const Simulation *s)
-{ return s->utilisateur ? s->comptes[s->utilisateur - 1].pseudo : "deconnecte"; }
-
 /* Find an account by its canonical key in the fixture store. */
 int trouver_compte(void *ctx, const char *cle, Compte *sortie)
 {
