@@ -3,6 +3,7 @@
 #include "controleur/battle.h"
 #include "controleur/valeur.h"
 #include "controleur/legitimation.h"
+#include "controleur/inactivation.h"
 #include "sha256.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -13,7 +14,7 @@
 #define NB_CARTES 6
 #define MAX_BLOCS 512
 typedef enum { JOURNAL_BATTLE, JOURNAL_RECOMMANDATION, JOURNAL_CREATION,
-    JOURNAL_LEGITIMATION } JournalType;
+    JOURNAL_LEGITIMATION, JOURNAL_STATUT } JournalType;
 typedef struct {
     JournalType type;
     char texte[CARTES_ACTION_MAX + 1];
@@ -30,6 +31,7 @@ typedef struct {
     Recommandations *recommandations;
     Battles *battles;
     Legitimations *legitimations;
+    Inactivations *inactivations;
     Carte *cartes[NB_CARTES + MAX_BLOCS];
     size_t nombre_cartes;
     CartesCompteur compteur;

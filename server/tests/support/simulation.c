@@ -97,6 +97,8 @@ static int enregistrer_battle(void *ctx, const char *texte, size_t n)
     if (s->echec_stockage || s->nombre == MAX_BLOCS || n >= sizeof s->journal[0].texte) return 0;
     e = &s->journal[s->nombre++];
     e->type = !strncmp(texte, "CREATE_CARTE|", 13) ? JOURNAL_CREATION : JOURNAL_BATTLE;
+    if (!strncmp(texte, "DESACTIVER_CARTE|", 17) || !strncmp(texte, "REACTIVER_CARTE|", 16))
+        e->type = JOURNAL_STATUT;
     memcpy(e->texte, texte, n + 1);
     hacher_derniere(s);
     if (!s->silencieux) printf("[Bloc] %s\n", texte);
@@ -151,6 +153,7 @@ void liberer(Simulation *s)
 {
     size_t i;
     battles_detruire(s->battles); s->battles = NULL;
+    inactivations_detruire(s->inactivations); s->inactivations = NULL;
     legitimations_detruire(s->legitimations); s->legitimations = NULL;
     recommandations_detruire(s->recommandations); s->recommandations = NULL;
     for (i = 0; i < s->nombre_cartes; ++i) { carte_detruire(s->cartes[i]); s->cartes[i] = NULL; }
@@ -175,6 +178,9 @@ int initialiser(Simulation *s)
     if (!s->battles) return 0;
     s->legitimations = legitimations_creer((Comptes *)s, s->verrou, enregistrer_legitimation, s);
     if (!s->legitimations) return 0;
+    s->inactivations = inactivations_creer((Comptes *)s, s->verrou,
+        s->legitimations, enregistrer_battle, s);
+    if (!s->inactivations) return 0;
     for (i = 0; i < NB_CARTES; ++i) {
         champs.titre = villes[i]; champs.ville = villes[i];
         champs.pays = i == 3 ? "Italie" : i == 5 ? "  FRANCE  " : "France";
@@ -269,6 +275,12 @@ int redemarrer(Simulation *s)
         Entree *e = &s->journal[i];
         if (e->type == JOURNAL_CREATION) {
             if (!rejouer_creation(s, e->texte)) return 0;
+        } else if (e->type == JOURNAL_STATUT) {
+            const char *dernier = strrchr(e->texte, '|');
+            uint64_t id;
+            if (!dernier || !nombre(dernier + 1, &id) ||
+                inactivations_rejouer(s->inactivations, e->texte, carte(s, id)) != INACTIVATIONS_OK)
+                return 0;
         } else if (e->type == JOURNAL_LEGITIMATION) {
             const char *dernier = strrchr(e->texte, '|');
             uint64_t id;

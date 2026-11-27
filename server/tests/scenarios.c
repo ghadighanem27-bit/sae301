@@ -28,7 +28,9 @@ static int scenarios(void)
         scenario_revendications,
         scenario_authentifications,
         scenario_archivage,
-        scenario_pannes
+        scenario_pannes,
+        scenario_inactivation,
+        scenario_inactivation_rejeu
     };
     Simulation *s = calloc(1, sizeof *s);
     Bilan bilan = {0};
@@ -36,7 +38,7 @@ static int scenarios(void)
     if (!s) return 0;
     s->silencieux = 1;
     s->verrou = CRYPTO_THREAD_lock_new();
-    puts("\nSCENARIOS RM-01 A RM-21 - chaque ligne indique le resultat attendu.");
+    puts("\nSCENARIOS RM-01 A RM-22 - chaque ligne indique le resultat attendu.");
     if (!s->verrou) bilan.echecs = 1;
     else for (i = 0; i < sizeof groupes / sizeof *groupes; ++i)
         if (!groupes[i](s, &bilan)) break;

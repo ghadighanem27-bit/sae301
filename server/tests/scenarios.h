@@ -27,4 +27,6 @@ int scenario_revendications(Simulation *, Bilan *);
 int scenario_authentifications(Simulation *, Bilan *);
 int scenario_archivage(Simulation *, Bilan *);
 int scenario_pannes(Simulation *, Bilan *);
+int scenario_inactivation(Simulation *, Bilan *);
+int scenario_inactivation_rejeu(Simulation *, Bilan *);
 #endif

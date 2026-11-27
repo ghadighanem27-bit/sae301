@@ -22,9 +22,11 @@ $programmes = [ordered]@{
         'tests/support/simulation.c',
         'tests/scenarios.c', 'tests/scenarios_cartes.c',
         'tests/scenarios_battles.c', 'tests/scenarios_legitimations.c',
+        'tests/scenarios_inactivation.c',
         'tests/support/crypto_simulation.c', 'src/sha256.c',
         'src/controleur/compte.c', 'src/controleur/valeur.c',
-        'src/controleur/battle.c', 'src/controleur/legitimation.c'
+        'src/controleur/battle.c', 'src/controleur/legitimation.c',
+        'src/controleur/inactivation.c'
     )
 }
 
