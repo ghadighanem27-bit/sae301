@@ -10,7 +10,10 @@ typedef enum { BATTLE_EN_COURS, BATTLE_ANNULATION, BATTLE_VICTOIRE,
     BATTLE_EGALITE, BATTLE_TIRAGE_AU_SORT } BattleFin;
 typedef enum { BATTLES_OK, BATTLES_INVALIDES, BATTLES_NON_AUTHENTIFIE,
     BATTLES_INTERDIT, BATTLES_CONFLIT, BATTLES_TERMINEE,
-    BATTLES_STOCKAGE, BATTLES_MEMOIRE, BATTLES_CRYPTO } BattlesResultat;
+    BATTLES_STOCKAGE, BATTLES_MEMOIRE, BATTLES_CRYPTO,
+    BATTLES_CARTE_ABSENTE, BATTLES_ABSENTE, BATTLES_CARTE_HORS_BATTLE,
+    BATTLES_CARTES_NON_ELIGIBLES, BATTLES_CARTE_INACTIVE, BATTLES_CARTE_ARCHIVEE,
+    BATTLES_EN_COURS, BATTLES_VOTE_INTERDIT, BATTLES_VOTE_DEJA_ENREGISTRE } BattlesResultat;
 typedef struct {
     uint64_t id, id_battle_precedente, carte_a, carte_b, gagnante;
     int64_t fin_prevue;
@@ -37,6 +40,9 @@ Battles *battles_creer(Comptes *, CRYPTO_RWLOCK *, Recommandations *, BattlesSer
 void battles_detruire(Battles *);
 BattlesResultat battles_lancer(Battles *, Connexion, Carte *, Carte *, uint64_t *id);
 BattlesResultat battles_voter(Battles *, Connexion, uint64_t battle, uint64_t carte);
+/* Detailed results for command handling. Card pointers may be NULL after lookup. */
+BattlesResultat battles_lancer_detail(Battles *, Connexion, Carte *, Carte *, uint64_t *id);
+BattlesResultat battles_voter_detail(Battles *, Connexion, uint64_t battle, uint64_t carte);
 int battles_lire(Battles *, uint64_t id, BattleVue *);
 /* Parametres des futures ouvertures ; ne touche pas aux echeances existantes. */
 int battles_parametrer(Battles *, unsigned duree, unsigned limite);

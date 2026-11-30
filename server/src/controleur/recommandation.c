@@ -1,6 +1,10 @@
 #include "controleur/recommandation.h"
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define RECOMMANDATION_BLOC_CAPACITE sizeof("RECOMMANDER|" "12345678901234567890123456789012|" "18446744073709551615")
 
 typedef struct Recommandation {
     char auteur[33];
@@ -66,71 +70,94 @@ static Recommandation *active(Recommandations *r, const char *auteur, uint64_t i
     return NULL;
 }
 
-/*
- * Validate a recommendation or repudiation using the authenticated session under the shared
- * write lock. Allocate before persistence and update the projection only after a successful
- * commit.
- */
-static RecommandationsResultat traiter(Recommandations *r, Connexion connexion, const Carte *carte,
-                                       RecommandationType type)
+/* Encode the block payload independently of storage. */
+size_t recommandations_serialiser(const RecommandationAction *action, char *bloc, size_t capacite)
 {
-    RecommandationAction action = {0};
-    Recommandation *existante, *nouvelle = NULL;
-    RecommandationsResultat resultat;
-    CarteVue vue;
-    if (!r)
-        return RECOMMANDATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(r->verrou);
+    int taille;
+    if (!bloc || !capacite)
+        return 0;
+    bloc[0] = '\0';
+    if (!action || !action->carte_id ||
+        (action->type != RECOMMANDER && action->type != REPUDIER) ||
+        !memchr(action->auteur, '\0', sizeof action->auteur) ||
+        !comptes_pseudo_valide(action->auteur))
+        return 0;
+    taille = snprintf(bloc, capacite, "%s|%s|%" PRIu64,
+        action->type == RECOMMANDER ? "RECOMMANDER" : "REPUDIER", action->auteur, action->carte_id);
+    if (taille <= 0 || (size_t)taille >= capacite) {
+        bloc[0] = '\0';
+        return 0;
+    }
+    return (size_t)taille;
+}
 
-    if (!comptes_session(r->sessions, connexion, action.auteur)) {
-        resultat = RECOMMANDATIONS_NON_AUTHENTIFIE;
-        goto fin;
-    }
-    if (!carte) {
-        resultat = RECOMMANDATIONS_CARTE_ABSENTE;
-        goto fin;
-    }
+/* Validate and apply under the write lock. Live actions commit before projection. */
+static RecommandationsResultat appliquer(Recommandations *r, RecommandationAction *action,
+                                         const Carte *carte, int enregistrer)
+{
+    Recommandation *existante, *nouvelle = NULL;
+    CarteVue vue;
+    char cle[33];
+    if (!carte)
+        return RECOMMANDATIONS_CARTE_ABSENTE;
     vue = carte_lire(carte);
     if (!carte_action_autorisee(vue.statut,
-                                type == RECOMMANDER ? CARTE_RECOMMANDER : CARTE_REPUDIER)) {
-        resultat = RECOMMANDATIONS_STATUT_INTERDIT;
-        goto fin;
-    }
-    existante = active(r, action.auteur, vue.id);
-    if (type == RECOMMANDER) {
-        if (existante) {
-            resultat = RECOMMANDATIONS_DEJA_ACTIVE;
-            goto fin;
-        }
-
+                                action->type == RECOMMANDER ? CARTE_RECOMMANDER : CARTE_REPUDIER))
+        return vue.statut == ARCHIVEE ? RECOMMANDATIONS_CARTE_ARCHIVEE : RECOMMANDATIONS_CARTE_INACTIVE;
+    comptes_cle_pseudo(action->auteur, cle);
+    existante = active(r, cle, vue.id);
+    if (action->type == RECOMMANDER) {
+        if (existante)
+            return RECOMMANDATIONS_DEJA_ACTIVE;
         nouvelle = calloc(1, sizeof *nouvelle);
-        if (!nouvelle) {
-            resultat = RECOMMANDATIONS_MEMOIRE;
-            goto fin;
-        }
-        strcpy(nouvelle->auteur, action.auteur);
+        if (!nouvelle)
+            return RECOMMANDATIONS_MEMOIRE;
+        strcpy(nouvelle->auteur, cle);
         nouvelle->carte_id = vue.id;
         nouvelle->active = 1;
-    } else if (!existante) {
-        resultat = RECOMMANDATIONS_ACTIVE_ABSENTE;
-        goto fin;
-    }
-    action.type = type;
-    action.carte_id = vue.id;
-    if (!r->enregistrer || r->enregistrer(r->contexte, &action) != 1) {
+    } else if (!existante)
+        return RECOMMANDATIONS_ACTIVE_ABSENTE;
+
+    action->carte_id = vue.id;
+    if (enregistrer && (!r->enregistrer || r->enregistrer(r->contexte, action) != 1)) {
         free(nouvelle);
-        resultat = RECOMMANDATIONS_ENREGISTREMENT_ECHOUE;
-        goto fin;
+        return RECOMMANDATIONS_ENREGISTREMENT_ECHOUE;
     }
     if (nouvelle) {
         nouvelle->suivante = r->liste;
         r->liste = nouvelle;
     } else
         existante->active = 0;
-    resultat = RECOMMANDATIONS_OK;
-fin:
+    return RECOMMANDATIONS_OK;
+}
+
+/* Resolve the authenticated author before validating a live action. */
+RecommandationsResultat recommandations_traiter(Recommandations *r, Connexion connexion,
+                                                 const Carte *carte, RecommandationType type)
+{
+    RecommandationAction action = {0};
+    RecommandationsResultat resultat;
+    if (!r)
+        return RECOMMANDATIONS_INVALIDES;
+    CRYPTO_THREAD_write_lock(r->verrou);
+    if (!comptes_session(r->sessions, connexion, action.auteur))
+        resultat = RECOMMANDATIONS_NON_AUTHENTIFIE;
+    else if (type != RECOMMANDER && type != REPUDIER)
+        resultat = RECOMMANDATIONS_INVALIDES;
+    else {
+        action.type = type;
+        resultat = appliquer(r, &action, carte, 1);
+    }
     CRYPTO_THREAD_unlock(r->verrou);
     return resultat;
+}
+
+/* Keep the existing status result for callers that only need a broad refusal. */
+static RecommandationsResultat statut_commun(RecommandationsResultat r)
+{
+    if (r == RECOMMANDATIONS_CARTE_INACTIVE || r == RECOMMANDATIONS_CARTE_ARCHIVEE)
+        return RECOMMANDATIONS_STATUT_INTERDIT;
+    return r;
 }
 
 /*
@@ -140,7 +167,7 @@ fin:
 RecommandationsResultat recommandations_recommander(Recommandations *r, Connexion connexion,
                                                     const Carte *carte)
 {
-    return traiter(r, connexion, carte, RECOMMANDER);
+    return statut_commun(recommandations_traiter(r, connexion, carte, RECOMMANDER));
 }
 
 /*
@@ -150,7 +177,45 @@ RecommandationsResultat recommandations_recommander(Recommandations *r, Connexio
 RecommandationsResultat recommandations_repudier(Recommandations *r, Connexion connexion,
                                                  const Carte *carte)
 {
-    return traiter(r, connexion, carte, REPUDIER);
+    return statut_commun(recommandations_traiter(r, connexion, carte, REPUDIER));
+}
+
+/* Apply the same projection as live actions, with the recorded author and card ID. */
+RecommandationsResultat recommandations_rejouer(Recommandations *r,
+    const char *bloc, const Carte *carte)
+{
+    RecommandationAction action = {0};
+    char canonique[RECOMMANDATION_BLOC_CAPACITE];
+    const char *auteur, *separateur;
+    uintmax_t id;
+    RecommandationsResultat resultat;
+    if (!r || !bloc || strlen(bloc) >= sizeof canonique)
+        return RECOMMANDATIONS_INVALIDES;
+    if (!strncmp(bloc, "RECOMMANDER|", sizeof "RECOMMANDER|" - 1)) {
+        action.type = RECOMMANDER;
+        auteur = bloc + sizeof "RECOMMANDER|" - 1;
+    } else if (!strncmp(bloc, "REPUDIER|", sizeof "REPUDIER|" - 1)) {
+        action.type = REPUDIER;
+        auteur = bloc + sizeof "REPUDIER|" - 1;
+    } else
+        return RECOMMANDATIONS_INVALIDES;
+    separateur = strchr(auteur, '|');
+    if (!separateur || (size_t)(separateur - auteur) >= sizeof action.auteur)
+        return RECOMMANDATIONS_INVALIDES;
+    memcpy(action.auteur, auteur, (size_t)(separateur - auteur));
+    id = strtoumax(separateur + 1, NULL, 10);
+    if (id > UINT64_MAX)
+        return RECOMMANDATIONS_INVALIDES;
+    action.carte_id = (uint64_t)id;
+    if (!recommandations_serialiser(&action, canonique, sizeof canonique) || strcmp(canonique, bloc))
+        return RECOMMANDATIONS_INVALIDES;
+    if (!carte)
+        return RECOMMANDATIONS_CARTE_ABSENTE;
+    CRYPTO_THREAD_write_lock(r->verrou);
+    resultat = carte_lire(carte).id == action.carte_id
+        ? appliquer(r, &action, carte, 0) : RECOMMANDATIONS_INVALIDES;
+    CRYPTO_THREAD_unlock(r->verrou);
+    return resultat;
 }
 
 /*

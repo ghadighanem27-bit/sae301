@@ -15,7 +15,8 @@ typedef enum {
 typedef enum {
     CARTES_OK = 0, CARTES_INVALIDES = 422, CARTES_NON_AUTHENTIFIE = 401,
     CARTES_ENREGISTREMENT_ECHOUE = 500, CARTES_MEMOIRE = 503,
-    CARTES_IDENTIFIANTS_EPUISES = 507
+    CARTES_IDENTIFIANTS_EPUISES = 507,
+    CARTES_SYNTAXE = -1, CARTES_ARGUMENTS_INCORRECTS = -2
 } CartesResultat;
 
 typedef struct Carte Carte;
@@ -52,6 +53,9 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur,
 CartesResultat cartes_traiter_creation(CartesCompteur *compteur,
     const char *auteur, const char *commande, size_t taille,
     CartesEnregistrer enregistrer, void *contexte, Carte **sortie);
+/* Apply a verified CREATE_CARTE block in chronological order without storing it
+ * again. Caller owns synchronization, as for cartes_creer. */
+CartesResultat cartes_rejouer_creation(CartesCompteur *, const char *bloc, Carte **sortie);
 CarteVue carte_lire(const Carte *carte);
 void carte_detruire(Carte *carte);
 int carte_action_autorisee(CarteStatut statut, CarteAction action);

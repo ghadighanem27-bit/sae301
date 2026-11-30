@@ -95,20 +95,28 @@ static void normaliser(const char *p, char sortie[241])
 }
 
 /*
- * Check card eligibility for opening a battle: distinct ACTIVE cards, different owners, the
- * same normalized country and no existing reservation. The caller holds the shared state
- * lock.
+ * Check existence, authorization, eligibility and conflicts in RM-29 order.
+ * The caller holds the shared state lock.
  */
-static int compatibles(Carte *a, Carte *b)
+static BattlesResultat valider_lancement(const char *auteur, Carte *a, Carte *b)
 {
     CarteVue x = carte_lire(a), y = carte_lire(b);
     char pays_a[241], pays_b[241];
-    if (!a || !b || x.id == y.id || x.statut != ACTIVE || y.statut != ACTIVE ||
-        carte_en_battle(a) || carte_en_battle(b) || meme_pseudo(x.proprietaire, y.proprietaire))
-        return 0;
+    if (!a || !b)
+        return BATTLES_CARTE_ABSENTE;
+    if (!meme_pseudo(auteur, x.proprietaire) && !meme_pseudo(auteur, y.proprietaire))
+        return BATTLES_INTERDIT;
+    if (x.statut == ARCHIVEE || y.statut == ARCHIVEE)
+        return BATTLES_CARTE_ARCHIVEE;
+    if (x.statut != ACTIVE || y.statut != ACTIVE)
+        return BATTLES_CARTE_INACTIVE;
     normaliser(x.champs.pays, pays_a);
     normaliser(y.champs.pays, pays_b);
-    return !strcmp(pays_a, pays_b);
+    if (x.id == y.id || meme_pseudo(x.proprietaire, y.proprietaire) || strcmp(pays_a, pays_b))
+        return BATTLES_CARTES_NON_ELIGIBLES;
+    if (carte_en_battle(a) || carte_en_battle(b))
+        return BATTLES_EN_COURS;
+    return BATTLES_OK;
 }
 
 /*
@@ -253,7 +261,8 @@ static void informer(Battles *b, Battle *p)
  * Authenticate the requester, validate both cards and commit LANCER_BATTLE under the shared
  * write lock. Publish and notify only after persistence succeeds.
  */
-BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte *c, uint64_t *id)
+BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a, Carte *c,
+                                      uint64_t *id)
 {
     char auteur[33], bloc[256];
     Battle *p;
@@ -266,15 +275,9 @@ BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte 
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
     }
-    if (!compatibles(a, c)) {
-        r = BATTLES_CONFLIT;
+    r = valider_lancement(auteur, a, c);
+    if (r != BATTLES_OK)
         goto fin;
-    }
-    if (!meme_pseudo(auteur, carte_lire(a).proprietaire) &&
-        !meme_pseudo(auteur, carte_lire(c).proprietaire)) {
-        r = BATTLES_INTERDIT;
-        goto fin;
-    }
     p = nouvelle(b, a, c, NULL);
     if (!p) {
         r = BATTLES_MEMOIRE;
@@ -296,6 +299,22 @@ BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte 
 fin:
     CRYPTO_THREAD_unlock(b->verrou);
     return r;
+}
+
+/* Keep the original result groups for callers that only need a broad refusal. */
+BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte *c, uint64_t *id)
+{
+    BattlesResultat r = battles_lancer_detail(b, connexion, a, c, id);
+    switch (r) {
+    case BATTLES_CARTE_ABSENTE:
+    case BATTLES_CARTES_NON_ELIGIBLES:
+    case BATTLES_CARTE_INACTIVE:
+    case BATTLES_CARTE_ARCHIVEE:
+    case BATTLES_EN_COURS:
+        return BATTLES_CONFLIT;
+    default:
+        return r;
+    }
 }
 
 /*
@@ -326,7 +345,7 @@ static void ajouter_vote(Battle *p, Vote *v)
  * Accept one immutable vote from a connected non-owner before the server deadline. Persist
  * the vote before updating the tally under the shared write lock.
  */
-BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint64_t carte)
+BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t id, uint64_t carte)
 {
     Battle *p;
     Vote *v;
@@ -339,26 +358,30 @@ BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
     }
+    if (!id || !carte) {
+        r = BATTLES_INVALIDES;
+        goto fin;
+    }
     p = chercher(b, id);
     if (!p) {
-        r = BATTLES_INVALIDES;
+        r = BATTLES_ABSENTE;
+        goto fin;
+    }
+    if (meme_pseudo(auteur, carte_lire(p->a).proprietaire) ||
+        meme_pseudo(auteur, carte_lire(p->b).proprietaire)) {
+        r = BATTLES_VOTE_INTERDIT;
+        goto fin;
+    }
+    if (carte != p->vue.carte_a && carte != p->vue.carte_b) {
+        r = BATTLES_CARTE_HORS_BATTLE;
         goto fin;
     }
     if (p->vue.type_fin != BATTLE_EN_COURS || maintenant(b) >= p->vue.fin_prevue) {
         r = BATTLES_TERMINEE;
         goto fin;
     }
-    if (carte != p->vue.carte_a && carte != p->vue.carte_b) {
-        r = BATTLES_INVALIDES;
-        goto fin;
-    }
-    if (meme_pseudo(auteur, carte_lire(p->a).proprietaire) ||
-        meme_pseudo(auteur, carte_lire(p->b).proprietaire)) {
-        r = BATTLES_INTERDIT;
-        goto fin;
-    }
     if (vote_existe(p, auteur)) {
-        r = BATTLES_CONFLIT;
+        r = BATTLES_VOTE_DEJA_ENREGISTRE;
         goto fin;
     }
     v = calloc(1, sizeof *v);
@@ -378,6 +401,19 @@ BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint
     r = BATTLES_OK;
 fin:
     CRYPTO_THREAD_unlock(b->verrou);
+    return r;
+}
+
+/* Keep the original result groups for callers that only need a broad refusal. */
+BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint64_t carte)
+{
+    BattlesResultat r = battles_voter_detail(b, connexion, id, carte);
+    if (r == BATTLES_ABSENTE || r == BATTLES_CARTE_HORS_BATTLE)
+        return BATTLES_INVALIDES;
+    if (r == BATTLES_VOTE_DEJA_ENREGISTRE)
+        return BATTLES_CONFLIT;
+    if (r == BATTLES_VOTE_INTERDIT)
+        return BATTLES_INTERDIT;
     return r;
 }
 
@@ -516,10 +552,9 @@ static BattlesResultat rejouer(Battles *b, char **c, size_t n, Carte *a, Carte *
     if (!strcmp(c[0], "LANCER_BATTLE")) {
         if (n != 7 || p || !b->prochain_id || id < b->prochain_id || !comptes_pseudo_valide(c[1]) ||
             !entier(c[3], &x) || !entier(c[4], &y) || !entier(c[5], &date) || !date ||
-            date > INT64_MAX || !entier(c[6], &limite) || limite > UINT_MAX || !compatibles(a, d) ||
-            carte_lire(a).id != x || carte_lire(d).id != y ||
-            (!meme_pseudo(c[1], carte_lire(a).proprietaire) &&
-             !meme_pseudo(c[1], carte_lire(d).proprietaire)))
+            date > INT64_MAX || !entier(c[6], &limite) || limite > UINT_MAX ||
+            valider_lancement(c[1], a, d) != BATTLES_OK ||
+            carte_lire(a).id != x || carte_lire(d).id != y)
             return BATTLES_INVALIDES;
         suite = calloc(1, sizeof *suite);
         if (!suite)

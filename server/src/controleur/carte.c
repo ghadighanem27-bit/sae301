@@ -1,4 +1,5 @@
 #include "controleur/carte.h"
+#include "controleur/compte.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -283,23 +284,6 @@ CartesResultat cartes_valider(const CarteChamps *c)
     return CARTES_OK;
 }
 
-/* Check the card author format: 3..32 ASCII letters, digits, underscores, dots or hyphens. */
-static int auteur_valide(const char *auteur)
-{
-    size_t n = 0;
-    if (!auteur)
-        return 0;
-    for (; *auteur; ++auteur) {
-        unsigned char c = (unsigned char)*auteur;
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '_' || c == '.' || c == '-'))
-            return 0;
-        if (++n > 32)
-            return 0;
-    }
-    return n >= 3;
-}
-
 /*
  * Build the CREATE_CARTE block payload after validation. Enforce the UTF-8 byte limit
  * without truncating the action.
@@ -312,7 +296,7 @@ CartesResultat cartes_serialiser(const CarteChamps *c, const char *auteur, uint6
         *octets = 0;
     if (action)
         action[0] = '\0';
-    if (!action || !octets || !id || !auteur_valide(auteur) || cartes_valider(c))
+    if (!action || !octets || !id || !comptes_pseudo_valide(auteur) || cartes_valider(c))
         return CARTES_INVALIDES;
     taille = snprintf(NULL, 0, "CREATE_CARTE|%s|%" PRIu64 "|%s|%s|%s|%s|%s|%s", auteur, id,
                       c->titre, c->ville, c->pays, c->description, c->image_url, c->credit_image);
@@ -324,10 +308,28 @@ CartesResultat cartes_serialiser(const CarteChamps *c, const char *auteur, uint6
     return CARTES_OK;
 }
 
-/*
- * Allocate an ACTIVE card and persist its creation before publishing it or consuming its ID.
- * The caller supplies the authenticated author and holds the shared write lock.
- */
+/* Build the same initial card projection for creation and replay. */
+static Carte *nouvelle_carte(uint64_t id, const char *auteur, const CarteChamps *c)
+{
+    Carte *carte = malloc(sizeof *carte);
+    if (!carte)
+        return NULL;
+    carte->id = id;
+    carte->statut = ACTIVE;
+    carte->en_battle = 0;
+    carte->verifiee = 0;
+    strcpy(carte->auteur, auteur);
+    strcpy(carte->proprietaire, auteur);
+    strcpy(carte->titre, c->titre);
+    strcpy(carte->ville, c->ville);
+    strcpy(carte->pays, c->pays);
+    strcpy(carte->description, c->description);
+    strcpy(carte->image_url, c->image_url);
+    strcpy(carte->credit_image, c->credit_image);
+    return carte;
+}
+
+/* Persist a creation before publishing its card or consuming its identifier. */
 CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const CarteChamps *c,
                             CartesEnregistrer enregistrer, void *contexte, Carte **sortie)
 {
@@ -342,28 +344,17 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const 
         return CARTES_NON_AUTHENTIFIE;
     if (!compteur)
         return CARTES_INVALIDES;
-    if (!compteur->prochain_id)
-        return CARTES_IDENTIFIANTS_EPUISES;
-    resultat = cartes_serialiser(c, auteur, compteur->prochain_id, action, &octets);
+    resultat = cartes_serialiser(c, auteur, compteur->prochain_id ? compteur->prochain_id : 1,
+                                 action, &octets);
     if (resultat)
         return resultat;
+    if (!compteur->prochain_id)
+        return CARTES_IDENTIFIANTS_EPUISES;
     if (!enregistrer)
         return CARTES_ENREGISTREMENT_ECHOUE;
-    carte = malloc(sizeof *carte);
+    carte = nouvelle_carte(compteur->prochain_id, auteur, c);
     if (!carte)
         return CARTES_MEMOIRE;
-    carte->id = compteur->prochain_id;
-    carte->statut = ACTIVE;
-    carte->en_battle = 0;
-    carte->verifiee = 0;
-    strcpy(carte->auteur, auteur);
-    strcpy(carte->proprietaire, auteur);
-    strcpy(carte->titre, c->titre);
-    strcpy(carte->ville, c->ville);
-    strcpy(carte->pays, c->pays);
-    strcpy(carte->description, c->description);
-    strcpy(carte->image_url, c->image_url);
-    strcpy(carte->credit_image, c->credit_image);
     if (!enregistrer(contexte, action, octets)) {
         free(carte);
         return CARTES_ENREGISTREMENT_ECHOUE;
@@ -371,6 +362,23 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const 
     ++compteur->prochain_id;
     *sortie = carte;
     return CARTES_OK;
+}
+
+/* Split a mutable copy, preserving empty fields. */
+static int separer_champs(char *p, char **champs, size_t nombre)
+{
+    size_t i;
+    for (i = 0; i < nombre; ++i) {
+        char *separateur = strchr(p, '|');
+        champs[i] = p;
+        if (i == nombre - 1)
+            return separateur == NULL;
+        if (!separateur)
+            return 0;
+        *separateur = '\0';
+        p = separateur + 1;
+    }
+    return 0;
 }
 
 /*
@@ -382,38 +390,56 @@ CartesResultat cartes_traiter_creation(CartesCompteur *compteur, const char *aut
                                        CartesEnregistrer enregistrer, void *contexte,
                                        Carte **sortie)
 {
-    char copie[CARTES_ACTION_MAX + 1], *champs[6], *p;
-    size_t i;
-    CarteChamps c;
+    char copie[CARTES_ACTION_MAX + 1], *champs[6];
+    size_t i, separateurs = 0;
     if (sortie)
         *sortie = NULL;
-    if (!commande || taille > CARTES_ACTION_MAX || taille < 12 || memchr(commande, '\0', taille) ||
+    if (!commande || taille < 12 || memchr(commande, '\0', taille) ||
         memcmp(commande, "CREATE_CARD|", 12))
+        return CARTES_SYNTAXE;
+    for (i = 12; i < taille; ++i)
+        separateurs += commande[i] == '|';
+    if (separateurs != 5)
+        return CARTES_ARGUMENTS_INCORRECTS;
+    if (!auteur || !*auteur)
+        return CARTES_NON_AUTHENTIFIE;
+    if (taille > CARTES_ACTION_MAX)
         return CARTES_INVALIDES;
     memcpy(copie, commande, taille);
     copie[taille] = '\0';
-    p = copie + 12;
-    for (i = 0; i < 6; ++i) {
-        char *separateur;
-        champs[i] = p;
-        separateur = strchr(p, '|');
-        if (i == 5) {
-            if (separateur)
-                return CARTES_INVALIDES;
-        } else {
-            if (!separateur)
-                return CARTES_INVALIDES;
-            *separateur = '\0';
-            p = separateur + 1;
-        }
-    }
-    c.titre = champs[0];
-    c.ville = champs[1];
-    c.pays = champs[2];
-    c.description = champs[3];
-    c.image_url = champs[4];
-    c.credit_image = champs[5];
-    return cartes_creer(compteur, auteur, &c, enregistrer, contexte, sortie);
+    separer_champs(copie + 12, champs, 6);
+    return cartes_creer(compteur, auteur,
+        &(CarteChamps){champs[0], champs[1], champs[2], champs[3], champs[4], champs[5]},
+        enregistrer, contexte, sortie);
+}
+
+/* Replay a canonical creation with its recorded identifier. */
+CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *bloc, Carte **sortie)
+{
+    char copie[CARTES_ACTION_MAX + 1], canonique[CARTES_ACTION_MAX + 1], *champs[8];
+    uintmax_t id;
+    size_t octets;
+    CarteChamps c;
+    if (!sortie)
+        return CARTES_INVALIDES;
+    *sortie = NULL;
+    if (!compteur || !compteur->prochain_id || !bloc || strlen(bloc) > CARTES_ACTION_MAX ||
+        strncmp(bloc, "CREATE_CARTE|", 13))
+        return CARTES_INVALIDES;
+    strcpy(copie, bloc);
+    if (!separer_champs(copie + 13, champs, 8))
+        return CARTES_INVALIDES;
+    id = strtoumax(champs[1], NULL, 10);
+    c = (CarteChamps){champs[2], champs[3], champs[4], champs[5], champs[6], champs[7]};
+    if (id < compteur->prochain_id || id > UINT64_MAX ||
+        cartes_serialiser(&c, champs[0], (uint64_t)id, canonique, &octets) != CARTES_OK ||
+        strcmp(canonique, bloc))
+        return CARTES_INVALIDES;
+    *sortie = nouvelle_carte((uint64_t)id, champs[0], &c);
+    if (!*sortie)
+        return CARTES_MEMOIRE;
+    compteur->prochain_id = (uint64_t)id + 1;
+    return CARTES_OK;
 }
 
 /*
@@ -451,7 +477,7 @@ void carte_detruire(Carte *c)
  */
 int carte_appliquer_proprietaire(Carte *c, const char *proprietaire)
 {
-    if (!c || c->en_battle || !auteur_valide(proprietaire))
+    if (!c || c->en_battle || !comptes_pseudo_valide(proprietaire))
         return 0;
     memmove(c->proprietaire, proprietaire, strlen(proprietaire) + 1);
     return 1;

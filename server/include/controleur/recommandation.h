@@ -11,19 +11,18 @@ typedef struct {
     char auteur[33];
     uint64_t carte_id;
 } RecommandationAction;
-/* Internal results, NOT protocol error codes. Mapping awaits the specification. */
+/* Internal results for the controller. */
 typedef enum {
     RECOMMANDATIONS_OK, RECOMMANDATIONS_NON_AUTHENTIFIE,
     RECOMMANDATIONS_CARTE_ABSENTE, RECOMMANDATIONS_STATUT_INTERDIT,
     RECOMMANDATIONS_DEJA_ACTIVE, RECOMMANDATIONS_ACTIVE_ABSENTE,
     RECOMMANDATIONS_ENREGISTREMENT_ECHOUE, RECOMMANDATIONS_MEMOIRE,
-    RECOMMANDATIONS_INVALIDES
+    RECOMMANDATIONS_INVALIDES, RECOMMANDATIONS_CARTE_INACTIVE,
+    RECOMMANDATIONS_CARTE_ARCHIVEE
 } RecommandationsResultat;
-/* Same persistence contract as CartesEnregistrer, with a typed action because
- * the recommendation wire/block format is not present in this repository.
- * Encode according to the future documented protocol, validate, mine and
- * durably append a NEW block. Return 1 only after success; failure must not
- * append anything. Never erase previous recommendations/repudiations.
+/* Same persistence contract as CartesEnregistrer, with a typed action.
+ * Use recommandations_serialiser to encode the block payload. Return 1 only
+ * after durable commit; failure must leave storage unchanged.
  * Synchronous callback: do not reenter, retain pointers or mutate projection.
  */
 typedef int (*RecommandationsEnregistrer)(void *, const RecommandationAction *);
@@ -39,6 +38,15 @@ RecommandationsResultat recommandations_recommander(Recommandations *r,
     Connexion connexion, const Carte *carte);
 RecommandationsResultat recommandations_repudier(Recommandations *r,
     Connexion connexion, const Carte *carte);
+/* Command handling with distinct inactive and archived statuses. */
+RecommandationsResultat recommandations_traiter(Recommandations *, Connexion,
+    const Carte *, RecommandationType);
+/* Encode RECOMMANDER|author|card or REPUDIER|author|card into a caller buffer.
+ * Return its byte length on success, zero on failure. */
+size_t recommandations_serialiser(const RecommandationAction *, char *, size_t);
+/* Replay a recorded block payload after chain verification, in global order. */
+RecommandationsResultat recommandations_rejouer(Recommandations *,
+    const char *bloc, const Carte *);
 /* Nombre d'auteurs distincts actifs ; la formule RM-12 est dans valeur.c. */
 size_t recommandations_actives(Recommandations *r, uint64_t carte_id);
 /* Lecture sans prise de verrou pour RM-12/13 : l'appelant DOIT detenir
