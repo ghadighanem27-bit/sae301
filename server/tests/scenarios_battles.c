@@ -230,8 +230,12 @@ int scenario_pannes(Simulation *s, Bilan *bilan)
         battles_lire(s->battles, id, &v) && v.type_fin == BATTLE_EN_COURS,
         "Cloture en panne : aucun resultat applique sans enregistrement");
     s->echec_stockage = 0;
+    s->heure += 4;
+    VERIFIER(battles_expirer(s->battles) == BATTLES_STOCKAGE,
+        "RM-26 : pas de nouvelle tentative avant le delai de 5 secondes");
+    s->heure += 1;
     VERIFIER(battles_expirer(s->battles) == BATTLES_OK && nombre_blocs(s, "RESULTAT_BATTLE|") == 1 &&
         redemarrer(s) && nombre_blocs(s, "RESULTAT_BATTLE|") == 1,
-        "Reprise : une seule cloture durable, conservee au redemarrage");
+        "Reprise : une seule cloture durable apres 5 secondes, conservee au redemarrage");
     return 1;
 }

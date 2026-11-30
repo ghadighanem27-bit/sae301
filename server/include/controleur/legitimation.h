@@ -31,13 +31,12 @@ typedef struct {
     char hash[65];
 } LegitimationVue;
 
-/* Une instance par chaine. Meme verrou partage que recommandations/battles.
- * Les cartes empruntees doivent survivre au controleur. Toute modification
- * externe des cartes utilise ce verrou. Les operations publiques le prennent
- * elles-memes ; ne pas les appeler en le detenant deja. Lifecycle sans clients.
- * sessions sert uniquement a lire l'identite authentifiee, jamais les sockets. */
-Legitimations *legitimations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou,
-    LegitimationsEnregistrer enregistrer, void *contexte);
+/* One instance per chain. Distinct locks: verrou_chaine (validation +
+ * persistence/mining), then verrou_etat (brief RAM write / concurrent reads).
+ * Borrowed cards must outlive the controller. Lifecycle is quiescent.
+ * sessions is only used to read the authenticated identity, never sockets. */
+Legitimations *legitimations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
+    CRYPTO_RWLOCK *verrou_etat, LegitimationsEnregistrer enregistrer, void *contexte);
 void legitimations_detruire(Legitimations *);
 LegitimationsResultat legitimations_legitimer(Legitimations *, Connexion, Carte *);
 LegitimationsResultat legitimations_revendiquer(Legitimations *, Connexion, Carte *);

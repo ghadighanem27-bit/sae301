@@ -31,12 +31,14 @@ typedef struct Battle {
 
 struct Battles {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou;
+    CRYPTO_RWLOCK *verrou_chaine;
+    CRYPTO_RWLOCK *verrou_etat;
     Recommandations *recommandations;
     BattlesServices services;
     Battle *liste;
     uint64_t prochain_id;
-    unsigned duree, limite;
+    unsigned duree, limite, delai_retry_bdd;
+    int64_t prochain_essai_bdd;
     int arret, timer_actif;
 #ifdef _WIN32
     HANDLE thread;
@@ -44,6 +46,21 @@ struct Battles {
     pthread_t thread;
 #endif
 };
+
+typedef struct BattleNotification {
+    int est_fin;
+    char proprietaire[33];
+    uint64_t id_battle;
+    BattleVue vue;
+    RecommandationTransfert *transferts;
+    size_t nb_transferts;
+    struct BattleNotification *suivante;
+} BattleNotification;
+
+typedef struct {
+    BattleNotification *debut;
+    BattleNotification *fin;
+} FileNotifications;
 
 /* Read server time in UTC seconds from the injected clock or the system clock. */
 static int64_t maintenant(Battles *b)
@@ -72,31 +89,8 @@ static int meme_pseudo(const char *a, const char *b)
 }
 
 /*
- * Trim and collapse ASCII spaces and lowercase ASCII letters in a validated country name.
- * Preserve accents and other UTF-8 bytes.
- */
-static void normaliser(const char *p, char sortie[241])
-{
-    size_t n = 0;
-    int espace = 0;
-    for (; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (c == ' ') {
-            if (n)
-                espace = 1;
-            continue;
-        }
-        if (espace)
-            sortie[n++] = ' ';
-        espace = 0;
-        sortie[n++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : (char)c;
-    }
-    sortie[n] = 0;
-}
-
-/*
  * Check existence, authorization, eligibility and conflicts in RM-29 order.
- * The caller holds the shared state lock.
+ * The caller holds the chain mutex.
  */
 static BattlesResultat valider_lancement(const char *auteur, Carte *a, Carte *b)
 {
@@ -110,8 +104,8 @@ static BattlesResultat valider_lancement(const char *auteur, Carte *a, Carte *b)
         return BATTLES_CARTE_ARCHIVEE;
     if (x.statut != ACTIVE || y.statut != ACTIVE)
         return BATTLES_CARTE_INACTIVE;
-    normaliser(x.champs.pays, pays_a);
-    normaliser(y.champs.pays, pays_b);
+    carte_normaliser_texte(x.champs.pays, pays_a);
+    carte_normaliser_texte(y.champs.pays, pays_b);
     if (x.id == y.id || meme_pseudo(x.proprietaire, y.proprietaire) || strcmp(pays_a, pays_b))
         return BATTLES_CARTES_NON_ELIGIBLES;
     if (carte_en_battle(a) || carte_en_battle(b))
@@ -157,13 +151,23 @@ static void ouvrir(Battles *b, Battle *p)
     b->prochain_id = p->vue.id == UINT64_MAX ? 0 : p->vue.id + 1;
 }
 
+/* Fill a public BattleVue from an internal Battle node. */
+static void remplir_vue(const Battle *p, BattleVue *vue)
+{
+    *vue = p->vue;
+    strcpy(vue->createur, p->createur);
+    vue->egalites = egalites(p);
+}
+
 /*
- * Project a committed result under the shared write lock, transferring recommendations and
+ * Project a committed result under the state write lock, transferring recommendations and
  * archiving the loser when needed. A tie keeps both cards reserved until its relaunch is
  * committed.
  */
-static void appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t gagnante)
+static size_t appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t gagnante,
+                                 RecommandationTransfert *transferts, size_t capacite)
 {
+    size_t nb_transferts = 0;
     p->vue.type_fin = fin;
     p->vue.gagnante = gagnante;
 
@@ -173,30 +177,34 @@ static void appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t ga
     }
     if (gagnante) {
         Carte *perdante = gagnante == p->vue.carte_a ? p->b : p->a;
-        recommandations_transferer_verrouillees(b->recommandations, carte_lire(perdante).id,
-                                                gagnante);
+        nb_transferts = recommandations_transferer_verrouillees(
+            b->recommandations, carte_lire(perdante).id, gagnante, transferts, capacite);
         carte_appliquer_statut(perdante, ARCHIVEE);
     }
+    return nb_transferts;
 }
 
 /*
- * Create the battle projection with borrowed sessions, recommendations and the shared lock.
- * Set defaults without starting the timer.
+ * Create the battle projection with borrowed sessions, recommendations and distinct
+ * chain/state locks. Set defaults without starting the timer.
  */
-Battles *battles_creer(Comptes *s, CRYPTO_RWLOCK *v, Recommandations *r, BattlesServices services)
+Battles *battles_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
+                       Recommandations *r, BattlesServices services)
 {
     Battles *b;
-    if (!s || !v || !r)
+    if (!s || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat || !r)
         return NULL;
     b = calloc(1, sizeof *b);
     if (b) {
         b->sessions = s;
-        b->verrou = v;
+        b->verrou_chaine = verrou_chaine;
+        b->verrou_etat = verrou_etat;
         b->recommandations = r;
         b->services = services;
         b->prochain_id = 1;
         b->duree = BATTLES_DUREE;
         b->limite = BATTLES_LIMITE_EGALITES;
+        b->delai_retry_bdd = BATTLES_DELAI_RETRY_BDD;
     }
     return b;
 }
@@ -209,10 +217,25 @@ int battles_parametrer(Battles *b, unsigned duree, unsigned limite)
 {
     if (!b || !duree)
         return 0;
-    CRYPTO_THREAD_write_lock(b->verrou);
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     b->duree = duree;
     b->limite = limite;
-    CRYPTO_THREAD_unlock(b->verrou);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    return 1;
+}
+
+/* Configure the RM-26 database retry interval in seconds. */
+int battles_parametrer_retry(Battles *b, unsigned delai_retry_bdd)
+{
+    if (!b || !delai_retry_bdd)
+        return 0;
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    b->delai_retry_bdd = delai_retry_bdd;
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
     return 1;
 }
 
@@ -243,34 +266,59 @@ static Battle *nouvelle(Battles *b, Carte *a, Carte *c, Battle *precedente)
     return p;
 }
 
-/*
- * Notify the other owner after a committed opening. The synchronous callback runs under the
- * shared write lock and must not reenter the controller.
- */
-static void informer(Battles *b, Battle *p)
+/* Copy the opponent owner's username for a deferred post-unlock notification. */
+static void preparer_notification(Battle *p, char proprietaire[33])
 {
-    if (b->services.informer) {
-        const char *autre = meme_pseudo(p->createur, carte_lire(p->a).proprietaire)
-                                ? carte_lire(p->b).proprietaire
-                                : carte_lire(p->a).proprietaire;
-        b->services.informer(b->services.contexte, autre, p->vue.id);
+    const char *autre = meme_pseudo(p->createur, carte_lire(p->a).proprietaire)
+                            ? carte_lire(p->b).proprietaire
+                            : carte_lire(p->a).proprietaire;
+    strcpy(proprietaire, autre);
+}
+
+/* Append a deferred notification to preserve chronological dispatch order. */
+static void enfiler_notification(FileNotifications *file, BattleNotification *n)
+{
+    if (file->fin)
+        file->fin->suivante = n;
+    else
+        file->debut = n;
+    file->fin = n;
+}
+
+/* Dispatch and free deferred notifications after all locks have been released. */
+static void diffuser_notifications(Battles *b, FileNotifications *file)
+{
+    BattleNotification *liste = file->debut;
+    while (liste) {
+        BattleNotification *suivante = liste->suivante;
+        if (liste->est_fin) {
+            if (b->services.informer_fin)
+                b->services.informer_fin(b->services.contexte, &liste->vue, liste->transferts,
+                                         liste->nb_transferts);
+            free(liste->transferts);
+        } else if (b->services.informer) {
+            b->services.informer(b->services.contexte, liste->proprietaire, liste->id_battle);
+        }
+        free(liste);
+        liste = suivante;
     }
 }
 
 /*
- * Authenticate the requester, validate both cards and commit LANCER_BATTLE under the shared
- * write lock. Publish and notify only after persistence succeeds.
+ * Authenticate the requester, validate both cards and commit LANCER_BATTLE under the chain
+ * mutex. Acquire the state write lock briefly to publish, then notify outside all locks.
  */
 BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a, Carte *c,
                                       uint64_t *id)
 {
-    char auteur[33], bloc[256];
+    char auteur[33], bloc[256], autre[33];
     Battle *p;
     BattlesResultat r;
+    uint64_t id_lance = 0;
     if (!b || !id)
         return BATTLES_INVALIDES;
     *id = 0;
-    CRYPTO_THREAD_write_lock(b->verrou);
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
     if (!comptes_session(b->sessions, connexion, auteur)) {
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
@@ -292,12 +340,17 @@ BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a,
         r = BATTLES_STOCKAGE;
         goto fin;
     }
+    preparer_notification(p, autre);
+    id_lance = p->vue.id;
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     ouvrir(b, p);
-    *id = p->vue.id;
-    informer(b, p);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    *id = id_lance;
     r = BATTLES_OK;
 fin:
-    CRYPTO_THREAD_unlock(b->verrou);
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    if (r == BATTLES_OK && b->services.informer)
+        b->services.informer(b->services.contexte, autre, id_lance);
     return r;
 }
 
@@ -353,7 +406,7 @@ BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t i
     BattlesResultat r;
     if (!b)
         return BATTLES_INVALIDES;
-    CRYPTO_THREAD_write_lock(b->verrou);
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
     if (!comptes_session(b->sessions, connexion, auteur)) {
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
@@ -397,10 +450,12 @@ BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t i
         r = BATTLES_STOCKAGE;
         goto fin;
     }
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     ajouter_vote(p, v);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
     r = BATTLES_OK;
 fin:
-    CRYPTO_THREAD_unlock(b->verrou);
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
     return r;
 }
 
@@ -419,22 +474,36 @@ BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint
 
 /*
  * Commit and publish a fresh battle after a tie, inheriting its predecessor link but no
- * votes. A failed write leaves the relaunch pending for a later retry.
+ * votes. Defer notification until after the chain mutex is released.
  */
-static BattlesResultat relancer(Battles *b, Battle *p)
+static BattlesResultat relancer(Battles *b, Battle *p, FileNotifications *notifs)
 {
     char bloc[160];
     Battle *suite = nouvelle(b, p->a, p->b, p);
+    BattleNotification *n = NULL;
     if (!suite)
         return BATTLES_MEMOIRE;
+    if (b->services.informer) {
+        n = calloc(1, sizeof *n);
+        if (!n) {
+            free(suite);
+            return BATTLES_MEMOIRE;
+        }
+        preparer_notification(suite, n->proprietaire);
+        n->id_battle = suite->vue.id;
+    }
     snprintf(bloc, sizeof bloc, "RELANCER_BATTLE|SERVEUR|%" PRIu64 "|%" PRIu64 "|%" PRId64,
              suite->vue.id, p->vue.id, suite->vue.fin_prevue);
     if (!enregistrer(b, bloc)) {
+        free(n);
         free(suite);
         return BATTLES_STOCKAGE;
     }
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     ouvrir(b, suite);
-    informer(b, suite);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    if (n)
+        enfiler_notification(notifs, n);
     return BATTLES_OK;
 }
 
@@ -442,13 +511,15 @@ static BattlesResultat relancer(Battles *b, Battle *p)
  * Choose the first applicable RM-16 outcome and commit one result block before applying it.
  * Record any random winner and open a new battle only for a tie.
  */
-static BattlesResultat terminer(Battles *b, Battle *p)
+static BattlesResultat terminer(Battles *b, Battle *p, FileNotifications *notifs)
 {
     BattleFin fin;
     uint64_t gagnante = 0, perdante = 0;
     unsigned char hasard;
     char bloc[192];
     const char *nom;
+    BattleNotification *n = NULL;
+    size_t capacite = 0;
     if (!p->vue.votes_a && !p->vue.votes_b) {
         fin = BATTLE_ANNULATION;
         nom = "ANNULATION";
@@ -472,39 +543,84 @@ static BattlesResultat terminer(Battles *b, Battle *p)
                  p->vue.id, nom, gagnante, perdante);
     } else
         snprintf(bloc, sizeof bloc, "RESULTAT_BATTLE|SERVEUR|%" PRIu64 "|%s||", p->vue.id, nom);
-    if (!enregistrer(b, bloc))
+    if (b->services.informer_fin) {
+        n = calloc(1, sizeof *n);
+        if (!n)
+            return BATTLES_MEMOIRE;
+        n->est_fin = 1;
+        if (perdante) {
+            capacite = recommandations_actives(b->recommandations, perdante);
+            if (capacite) {
+                n->transferts = calloc(capacite, sizeof *n->transferts);
+                if (!n->transferts) {
+                    free(n);
+                    return BATTLES_MEMOIRE;
+                }
+            }
+        }
+    }
+    if (!enregistrer(b, bloc)) {
+        if (n) {
+            free(n->transferts);
+            free(n);
+        }
         return BATTLES_STOCKAGE;
-    appliquer_resultat(b, p, fin, gagnante);
-    return fin == BATTLE_EGALITE ? relancer(b, p) : BATTLES_OK;
+    }
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    if (n) {
+        n->nb_transferts = appliquer_resultat(b, p, fin, gagnante, n->transferts, capacite);
+        remplir_vue(p, &n->vue);
+    } else {
+        appliquer_resultat(b, p, fin, gagnante, NULL, 0);
+    }
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    if (n)
+        enfiler_notification(notifs, n);
+    return fin == BATTLE_EGALITE ? relancer(b, p, notifs) : BATTLES_OK;
 }
 
 /*
- * Recheck deadlines under the shared write lock and retry pending tie relaunches. Visit only
- * the initial list so a newly opened battle is never closed during the same tick.
+ * Recheck deadlines under the chain mutex and retry pending tie relaunches. Respect the
+ * RM-26 database retry interval after a storage failure, and dispatch notifications after
+ * releasing all locks.
  */
 BattlesResultat battles_expirer(Battles *b)
 {
     Battle *p;
     BattlesResultat r = BATTLES_OK, courant;
+    FileNotifications notifs = {NULL, NULL};
+    int64_t date;
     if (!b)
         return BATTLES_INVALIDES;
-    CRYPTO_THREAD_write_lock(b->verrou);
-
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    date = maintenant(b);
+    if (b->prochain_essai_bdd && date < b->prochain_essai_bdd) {
+        CRYPTO_THREAD_unlock(b->verrou_chaine);
+        return BATTLES_STOCKAGE;
+    }
     for (p = b->liste; p; p = p->suivante) {
         courant = BATTLES_OK;
         if (p->vue.type_fin == BATTLE_EGALITE && !p->relance)
-            courant = relancer(b, p);
-        else if (p->vue.type_fin == BATTLE_EN_COURS && maintenant(b) >= p->vue.fin_prevue)
-            courant = terminer(b, p);
+            courant = relancer(b, p, &notifs);
+        else if (p->vue.type_fin == BATTLE_EN_COURS && date >= p->vue.fin_prevue)
+            courant = terminer(b, p, &notifs);
         if (courant != BATTLES_OK)
             r = courant;
     }
-    CRYPTO_THREAD_unlock(b->verrou);
+    if (r == BATTLES_STOCKAGE) {
+        b->prochain_essai_bdd = date <= INT64_MAX - (int64_t)b->delai_retry_bdd
+                                    ? date + (int64_t)b->delai_retry_bdd
+                                    : INT64_MAX;
+    } else if (r == BATTLES_OK) {
+        b->prochain_essai_bdd = 0;
+    }
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    diffuser_notifications(b, &notifs);
     return r;
 }
 
 /*
- * Copy a battle view under the shared read lock and derive its tie count from the
+ * Copy a battle view under the state read lock and derive its tie count from the
  * predecessor chain.
  */
 int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
@@ -512,21 +628,60 @@ int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
     Battle *p;
     if (!b || !vue)
         return 0;
-    CRYPTO_THREAD_read_lock(b->verrou);
+    CRYPTO_THREAD_read_lock(b->verrou_etat);
     p = chercher(b, id);
-    if (p) {
-        *vue = p->vue;
-        vue->egalites = egalites(p);
-    }
-    CRYPTO_THREAD_unlock(b->verrou);
+    if (p)
+        remplir_vue(p, vue);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
     return p != NULL;
 }
 
-/* Parse an unsigned decimal integer, rejecting empty input, signs, non-digits and overflow. */
+/* Enumerate all battles under the state read lock for GET_CONTEXT. */
+size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
+{
+    const Battle *p;
+    size_t n = 0;
+    if (!b)
+        return 0;
+    CRYPTO_THREAD_read_lock(b->verrou_etat);
+    for (p = b->liste; p; p = p->suivante) {
+        if (sortie && n < capacite)
+            remplir_vue(p, &sortie[n]);
+        ++n;
+    }
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    return n;
+}
+
+/* Enumerate all votes cast by pseudo (case-insensitive) under the state read lock. */
+size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sortie, size_t capacite)
+{
+    const Battle *p;
+    size_t n = 0;
+    if (!b || !comptes_pseudo_valide(pseudo))
+        return 0;
+    CRYPTO_THREAD_read_lock(b->verrou_etat);
+    for (p = b->liste; p; p = p->suivante) {
+        const Vote *v;
+        for (v = p->votes; v; v = v->suivant) {
+            if (!meme_pseudo(v->auteur, pseudo))
+                continue;
+            if (sortie && n < capacite) {
+                sortie[n].id_battle = p->vue.id;
+                sortie[n].id_carte = v->carte;
+            }
+            ++n;
+        }
+    }
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    return n;
+}
+
+/* Parse an unsigned decimal integer, rejecting empty input, leading zeros, signs, non-digits and overflow. */
 static int entier(const char *s, uint64_t *n)
 {
     uint64_t v = 0;
-    if (!*s)
+    if (!*s || (s[0] == '0' && s[1] != '\0'))
         return 0;
     for (; *s; ++s) {
         unsigned c = (unsigned char)*s - '0';
@@ -641,7 +796,7 @@ static BattlesResultat rejouer(Battles *b, char **c, size_t n, Carte *a, Carte *
         } else if (fin !=
                    (egalites(p) >= p->vue.limite_egalites ? BATTLE_TIRAGE_AU_SORT : BATTLE_EGALITE))
             return BATTLES_INVALIDES;
-        appliquer_resultat(b, p, fin, x);
+        appliquer_resultat(b, p, fin, x, NULL, 0);
         return BATTLES_OK;
     }
     return BATTLES_INVALIDES;
@@ -667,15 +822,17 @@ BattlesResultat battles_rejouer(Battles *b, const char *bloc, Carte *a, Carte *d
             *p = 0;
             c[n++] = p + 1;
         }
-    CRYPTO_THREAD_write_lock(b->verrou);
+    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     r = rejouer(b, c, n, a, d);
-    CRYPTO_THREAD_unlock(b->verrou);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    CRYPTO_THREAD_unlock(b->verrou_chaine);
     return r;
 }
 
 /*
  * Poll expired battles once per second until shutdown is requested. Deadline checks and
- * client actions use the same shared write lock.
+ * client actions share the chain mutex while reads remain unblocked during persistence.
  */
 #ifdef _WIN32
 static DWORD WINAPI temporiser(LPVOID contexte)
@@ -686,9 +843,9 @@ static void *temporiser(void *contexte)
     Battles *b = contexte;
     for (;;) {
         int arret;
-        CRYPTO_THREAD_read_lock(b->verrou);
+        CRYPTO_THREAD_read_lock(b->verrou_etat);
         arret = b->arret;
-        CRYPTO_THREAD_unlock(b->verrou);
+        CRYPTO_THREAD_unlock(b->verrou_etat);
         if (arret)
             break;
         battles_expirer(b);
@@ -704,13 +861,16 @@ static void *temporiser(void *contexte)
 
 /*
  * Close overdue restored battles before starting the timer worker. Call only after
- * successful blockchain verification and complete replay.
+ * successful blockchain verification and complete replay. A temporary storage failure
+ * (BATTLES_STOCKAGE) is recoverable: the timer still starts to retry per RM-26.
  */
 int battles_demarrer_timer(Battles *b)
 {
+    BattlesResultat r;
     if (!b || b->timer_actif)
         return 0;
-    if (battles_expirer(b) != BATTLES_OK)
+    r = battles_expirer(b);
+    if (r != BATTLES_OK && r != BATTLES_STOCKAGE)
         return 0;
     b->arret = 0;
 #ifdef _WIN32
@@ -726,16 +886,16 @@ int battles_demarrer_timer(Battles *b)
 }
 
 /*
- * Request timer shutdown under the shared lock and join the worker before releasing its
+ * Request timer shutdown under the state lock and join the worker before releasing its
  * resources.
  */
 void battles_arreter_timer(Battles *b)
 {
     if (!b || !b->timer_actif)
         return;
-    CRYPTO_THREAD_write_lock(b->verrou);
+    CRYPTO_THREAD_write_lock(b->verrou_etat);
     b->arret = 1;
-    CRYPTO_THREAD_unlock(b->verrou);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
 #ifdef _WIN32
     WaitForSingleObject(b->thread, INFINITE);
     CloseHandle(b->thread);

@@ -335,33 +335,54 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const 
 {
     char action[CARTES_ACTION_MAX + 1];
     size_t octets;
-    Carte *carte;
+    Carte *carte = NULL;
     CartesResultat resultat;
+    int verrouille;
     if (!sortie)
         return CARTES_INVALIDES;
     *sortie = NULL;
     if (!auteur || !*auteur)
         return CARTES_NON_AUTHENTIFIE;
-    if (!compteur)
+    if (!compteur ||
+        ((compteur->verrou_chaine != NULL) != (compteur->verrou_etat != NULL)) ||
+        (compteur->verrou_chaine && compteur->verrou_chaine == compteur->verrou_etat))
         return CARTES_INVALIDES;
+    verrouille = compteur->verrou_chaine != NULL;
+    if (verrouille)
+        CRYPTO_THREAD_write_lock(compteur->verrou_chaine);
     resultat = cartes_serialiser(c, auteur, compteur->prochain_id ? compteur->prochain_id : 1,
                                  action, &octets);
     if (resultat)
-        return resultat;
-    if (!compteur->prochain_id)
-        return CARTES_IDENTIFIANTS_EPUISES;
-    if (!enregistrer)
-        return CARTES_ENREGISTREMENT_ECHOUE;
+        goto fin;
+    if (!compteur->prochain_id) {
+        resultat = CARTES_IDENTIFIANTS_EPUISES;
+        goto fin;
+    }
+    if (!enregistrer) {
+        resultat = CARTES_ENREGISTREMENT_ECHOUE;
+        goto fin;
+    }
     carte = nouvelle_carte(compteur->prochain_id, auteur, c);
-    if (!carte)
-        return CARTES_MEMOIRE;
+    if (!carte) {
+        resultat = CARTES_MEMOIRE;
+        goto fin;
+    }
     if (!enregistrer(contexte, action, octets)) {
         free(carte);
-        return CARTES_ENREGISTREMENT_ECHOUE;
+        resultat = CARTES_ENREGISTREMENT_ECHOUE;
+        goto fin;
     }
+    if (verrouille)
+        CRYPTO_THREAD_write_lock(compteur->verrou_etat);
     ++compteur->prochain_id;
     *sortie = carte;
-    return CARTES_OK;
+    if (verrouille)
+        CRYPTO_THREAD_unlock(compteur->verrou_etat);
+    resultat = CARTES_OK;
+fin:
+    if (verrouille)
+        CRYPTO_THREAD_unlock(compteur->verrou_chaine);
+    return resultat;
 }
 
 /* Split a mutable copy, preserving empty fields. */
@@ -420,26 +441,45 @@ CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *blo
     uintmax_t id;
     size_t octets;
     CarteChamps c;
+    Carte *carte;
+    CartesResultat resultat = CARTES_INVALIDES;
+    int verrouille;
     if (!sortie)
         return CARTES_INVALIDES;
     *sortie = NULL;
-    if (!compteur || !compteur->prochain_id || !bloc || strlen(bloc) > CARTES_ACTION_MAX ||
-        strncmp(bloc, "CREATE_CARTE|", 13))
+    if (!compteur ||
+        ((compteur->verrou_chaine != NULL) != (compteur->verrou_etat != NULL)) ||
+        (compteur->verrou_chaine && compteur->verrou_chaine == compteur->verrou_etat) ||
+        !bloc || strlen(bloc) > CARTES_ACTION_MAX || strncmp(bloc, "CREATE_CARTE|", 13))
         return CARTES_INVALIDES;
     strcpy(copie, bloc);
     if (!separer_champs(copie + 13, champs, 8))
         return CARTES_INVALIDES;
     id = strtoumax(champs[1], NULL, 10);
     c = (CarteChamps){champs[2], champs[3], champs[4], champs[5], champs[6], champs[7]};
-    if (id < compteur->prochain_id || id > UINT64_MAX ||
+    verrouille = compteur->verrou_chaine != NULL;
+    if (verrouille)
+        CRYPTO_THREAD_write_lock(compteur->verrou_chaine);
+    if (!compteur->prochain_id || id < compteur->prochain_id || id > UINT64_MAX ||
         cartes_serialiser(&c, champs[0], (uint64_t)id, canonique, &octets) != CARTES_OK ||
         strcmp(canonique, bloc))
-        return CARTES_INVALIDES;
-    *sortie = nouvelle_carte((uint64_t)id, champs[0], &c);
-    if (!*sortie)
-        return CARTES_MEMOIRE;
+        goto fin;
+    carte = nouvelle_carte((uint64_t)id, champs[0], &c);
+    if (!carte) {
+        resultat = CARTES_MEMOIRE;
+        goto fin;
+    }
+    if (verrouille)
+        CRYPTO_THREAD_write_lock(compteur->verrou_etat);
+    *sortie = carte;
     compteur->prochain_id = (uint64_t)id + 1;
-    return CARTES_OK;
+    if (verrouille)
+        CRYPTO_THREAD_unlock(compteur->verrou_etat);
+    resultat = CARTES_OK;
+fin:
+    if (verrouille)
+        CRYPTO_THREAD_unlock(compteur->verrou_chaine);
+    return resultat;
 }
 
 /*
@@ -555,4 +595,47 @@ int carte_action_autorisee(CarteStatut s, CarteAction a)
     if (s == INACTIVE)
         return a == CARTE_REPUDIER || a == CARTE_REACTIVER;
     return 0;
+}
+
+/*
+ * Normalize a validated city or country name: trim leading/trailing ASCII and Unicode
+ * spaces, collapse runs of spaces to a single ASCII space, and lowercase ASCII letters
+ * while preserving accents and other UTF-8 sequences.
+ */
+void carte_normaliser_texte(const char *entree, char sortie[241])
+{
+    const unsigned char *p = (const unsigned char *)entree;
+    size_t n = 0;
+    int vu_espace = 0;
+    if (!sortie)
+        return;
+    sortie[0] = '\0';
+    if (!p)
+        return;
+    while (*p) {
+        const unsigned char *debut = p;
+        uint32_t c;
+        if (!decoder(&p, &c)) {
+            c = *p++;
+        }
+        if (espace(c)) {
+            if (n)
+                vu_espace = 1;
+            continue;
+        }
+        if (vu_espace && n < 240)
+            sortie[n++] = ' ';
+        vu_espace = 0;
+        if (c >= 'A' && c <= 'Z') {
+            if (n < 240)
+                sortie[n++] = (char)(c + 'a' - 'A');
+        } else {
+            size_t len = (size_t)(p - debut);
+            if (n + len <= 240) {
+                memcpy(sortie + n, debut, len);
+                n += len;
+            }
+        }
+    }
+    sortie[n] = '\0';
 }

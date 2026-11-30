@@ -12,7 +12,8 @@ typedef struct Entree {
 
 struct Legitimations {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou;
+    CRYPTO_RWLOCK *verrou_chaine;
+    CRYPTO_RWLOCK *verrou_etat;
     LegitimationsEnregistrer enregistrer;
     void *contexte;
     Entree *debut, *fin;
@@ -43,58 +44,37 @@ static int meme_pseudo(const char *a, const char *b)
 }
 
 /*
- * Normalize ASCII case and spaces in a validated city or country name. Preserve accents and
- * other UTF-8 bytes.
- */
-static void normaliser(const char *p, char sortie[241])
-{
-    size_t n = 0;
-    int espace = 0;
-    for (; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (c == ' ') {
-            if (n)
-                espace = 1;
-            continue;
-        }
-        if (espace)
-            sortie[n++] = ' ';
-        espace = 0;
-        sortie[n++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : (char)c;
-    }
-    sortie[n] = 0;
-}
-
-/*
  * Compare both city and country in normalized form; identical city names in different
  * countries remain distinct.
  */
 static int meme_ville(CarteVue a, CarteVue b)
 {
     char x[241], y[241];
-    normaliser(a.champs.ville, x);
-    normaliser(b.champs.ville, y);
+    carte_normaliser_texte(a.champs.ville, x);
+    carte_normaliser_texte(b.champs.ville, y);
     if (strcmp(x, y))
         return 0;
-    normaliser(a.champs.pays, x);
-    normaliser(b.champs.pays, y);
+    carte_normaliser_texte(a.champs.pays, x);
+    carte_normaliser_texte(b.champs.pays, y);
     return !strcmp(x, y);
 }
 
 /*
- * Create the action history using borrowed sessions, the shared state lock and a persistence
- * callback.
+ * Create the action history using borrowed sessions, distinct chain/state locks and a
+ * persistence callback.
  */
-Legitimations *legitimations_creer(Comptes *s, CRYPTO_RWLOCK *v,
+Legitimations *legitimations_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine,
+                                   CRYPTO_RWLOCK *verrou_etat,
                                    LegitimationsEnregistrer enregistrer, void *contexte)
 {
     Legitimations *l;
-    if (!s || !v)
+    if (!s || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat)
         return NULL;
     l = calloc(1, sizeof *l);
     if (l) {
         l->sessions = s;
-        l->verrou = v;
+        l->verrou_chaine = verrou_chaine;
+        l->verrou_etat = verrou_etat;
         l->enregistrer = enregistrer;
         l->contexte = contexte;
     }
@@ -140,9 +120,9 @@ int legitimations_est_legitime(Legitimations *l, const char *pseudo, uint64_t ca
     int resultat;
     if (!l)
         return 0;
-    CRYPTO_THREAD_read_lock(l->verrou);
+    CRYPTO_THREAD_read_lock(l->verrou_etat);
     resultat = legitimations_est_legitime_verrouillees(l, pseudo, carte);
-    CRYPTO_THREAD_unlock(l->verrou);
+    CRYPTO_THREAD_unlock(l->verrou_etat);
     return resultat;
 }
 
@@ -205,9 +185,8 @@ static void appliquer(Legitimations *l, Entree *p)
 }
 
 /*
- * Authenticate, validate and persist one action under the shared write lock before
- * projecting it. Return the actual committed block hash when an authentication seal is
- * requested.
+ * Authenticate, validate and persist one action under the chain mutex, then acquire the
+ * state write lock briefly to project it. Return the committed block hash when requested.
  */
 static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Carte *carte,
                                      LegitimationType t, char *sceau)
@@ -219,7 +198,7 @@ static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Cart
         sceau[0] = 0;
     if (!l)
         return LEGITIMATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(l->verrou);
+    CRYPTO_THREAD_write_lock(l->verrou_chaine);
     if (!comptes_session(l->sessions, connexion, auteur)) {
         resultat = LEGITIMATIONS_NON_AUTHENTIFIE;
         goto fin;
@@ -234,7 +213,7 @@ static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Cart
     }
     p->vue.type = t;
     p->vue.carte_id = carte_lire(carte).id;
-    comptes_cle_pseudo(auteur, p->vue.auteur);
+    strcpy(p->vue.auteur, auteur);
     p->carte = carte;
     snprintf(action, sizeof action, "%s|%s|%" PRIu64, nom_type(t), p->vue.auteur, p->vue.carte_id);
     if (!l->enregistrer || l->enregistrer(l->contexte, action, strlen(action), p->vue.hash) != 1) {
@@ -242,11 +221,13 @@ static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Cart
         resultat = LEGITIMATIONS_STOCKAGE;
         goto fin;
     }
+    CRYPTO_THREAD_write_lock(l->verrou_etat);
     appliquer(l, p);
+    CRYPTO_THREAD_unlock(l->verrou_etat);
     if (sceau)
         memcpy(sceau, p->vue.hash, 65);
 fin:
-    CRYPTO_THREAD_unlock(l->verrou);
+    CRYPTO_THREAD_unlock(l->verrou_chaine);
     return resultat;
 }
 
@@ -289,24 +270,23 @@ int legitimations_lire(Legitimations *l, size_t index, LegitimationVue *sortie)
     Entree *p;
     if (!l || !sortie)
         return 0;
-    CRYPTO_THREAD_read_lock(l->verrou);
+    CRYPTO_THREAD_read_lock(l->verrou_etat);
     for (p = l->debut; p && index; p = p->suivante)
         --index;
     if (p)
         *sortie = p->vue;
-    CRYPTO_THREAD_unlock(l->verrou);
+    CRYPTO_THREAD_unlock(l->verrou_etat);
     return p != NULL;
 }
 
-/* Check that a recorded block hash contains exactly 64 hexadecimal characters. */
+/* Check that a recorded block hash contains exactly 64 lowercase hexadecimal characters. */
 static int hash_valide(const char *hash)
 {
     size_t i;
     if (!hash || strlen(hash) != 64)
         return 0;
     for (i = 0; i < 64; ++i)
-        if (!((hash[i] >= '0' && hash[i] <= '9') || (hash[i] >= 'a' && hash[i] <= 'f') ||
-              (hash[i] >= 'A' && hash[i] <= 'F')))
+        if (!((hash[i] >= '0' && hash[i] <= '9') || (hash[i] >= 'a' && hash[i] <= 'f')))
             return 0;
     return 1;
 }
@@ -355,7 +335,7 @@ LegitimationsResultat legitimations_rejouer(Legitimations *l, const char *action
     snprintf(canonique, sizeof canonique, "%s|%s|%" PRIu64, nom_type(t), auteur, nombre);
     if (!nombre || strcmp(canonique, action))
         return LEGITIMATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(l->verrou);
+    CRYPTO_THREAD_write_lock(l->verrou_chaine);
     if (!carte || carte_lire(carte).id != nombre) {
         resultat = LEGITIMATIONS_CARTE_ABSENTE;
         goto fin;
@@ -370,11 +350,13 @@ LegitimationsResultat legitimations_rejouer(Legitimations *l, const char *action
     }
     p->vue.type = t;
     p->vue.carte_id = nombre;
-    comptes_cle_pseudo(auteur, p->vue.auteur);
+    strcpy(p->vue.auteur, auteur);
     memcpy(p->vue.hash, hash, 65);
     p->carte = carte;
+    CRYPTO_THREAD_write_lock(l->verrou_etat);
     appliquer(l, p);
+    CRYPTO_THREAD_unlock(l->verrou_etat);
 fin:
-    CRYPTO_THREAD_unlock(l->verrou);
+    CRYPTO_THREAD_unlock(l->verrou_chaine);
     return resultat;
 }

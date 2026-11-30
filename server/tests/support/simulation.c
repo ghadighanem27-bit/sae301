@@ -8,7 +8,7 @@ int comptes_session(Comptes *sessions, Connexion id, char pseudo[33])
 {
     Simulation *s = (Simulation *)sessions;
     if (!s || !id || id > s->nombre_comptes) return 0;
-    comptes_cle_pseudo(s->comptes[id - 1].pseudo, pseudo);
+    strcpy(pseudo, s->comptes[id - 1].pseudo);
     return 1;
 }
 
@@ -166,19 +166,22 @@ int initialiser(Simulation *s)
     static const char *const villes[] = {"Nice", "Paris", "Lyon", "Rome", "Nice", "Nice"};
     static const char *const auteurs[] = {"alice", "bruno", "alice", "bruno", "bruno", "bruno"};
     CarteChamps champs = {"", "", "France", "Carte de demonstration", "", ""};
-    BattlesServices services = {s, horloge, enregistrer_battle, informer};
+    BattlesServices services = {s, horloge, enregistrer_battle, informer, NULL};
     size_t i;
     if (!s->nombre_comptes) for (i = 1; i <= 4; ++i)
         if (inscrire(s, utilisateurs[i], "motdepasse") != COMPTES_OK) return 0;
     s->compteur.prochain_id = 1;
-    s->recommandations = recommandations_creer((Comptes *)s, s->verrou,
+    s->compteur.verrou_chaine = s->verrou_chaine;
+    s->compteur.verrou_etat = s->verrou;
+    s->recommandations = recommandations_creer((Comptes *)s, s->verrou_chaine, s->verrou,
         enregistrer_recommandation, s);
     if (!s->recommandations) return 0;
-    s->battles = battles_creer((Comptes *)s, s->verrou, s->recommandations, services);
+    s->battles = battles_creer((Comptes *)s, s->verrou_chaine, s->verrou, s->recommandations, services);
     if (!s->battles) return 0;
-    s->legitimations = legitimations_creer((Comptes *)s, s->verrou, enregistrer_legitimation, s);
+    s->legitimations = legitimations_creer((Comptes *)s, s->verrou_chaine, s->verrou,
+        enregistrer_legitimation, s);
     if (!s->legitimations) return 0;
-    s->inactivations = inactivations_creer((Comptes *)s, s->verrou,
+    s->inactivations = inactivations_creer((Comptes *)s, s->verrou_chaine, s->verrou,
         s->legitimations, enregistrer_battle, s);
     if (!s->inactivations) return 0;
     for (i = 0; i < NB_CARTES; ++i) {
@@ -200,34 +203,14 @@ CartesResultat creer(Simulation *s, const char *commande)
     CartesResultat r;
     if (!comptes_session((Comptes *)s, s->utilisateur, auteur)) return CARTES_NON_AUTHENTIFIE;
     if (s->nombre_cartes == NB_CARTES + MAX_BLOCS) return CARTES_MEMOIRE;
-    CRYPTO_THREAD_write_lock(s->verrou);
     r = cartes_traiter_creation(&s->compteur, auteur, commande, strlen(commande),
         enregistrer_battle, s, &nouvelle);
-    if (r == CARTES_OK) s->cartes[s->nombre_cartes++] = nouvelle;
-    CRYPTO_THREAD_unlock(s->verrou);
-    return r;
-}
-
-/* Restore one card creation without appending it to the journal again. */
-static int rejouer_creation(Simulation *s, const char *texte)
-{
-    char copie[CARTES_ACTION_MAX + 1], *c[9], *p;
-    size_t n = 1;
-    uint64_t id;
-    CarteChamps champs;
-    Carte *nouvelle;
-    strcpy(copie, texte); c[0] = copie;
-    for (p = copie; *p; ++p) if (*p == '|') {
-        if (n == 9) return 0;
-        *p = 0; c[n++] = p + 1;
+    if (r == CARTES_OK) {
+        CRYPTO_THREAD_write_lock(s->verrou);
+        s->cartes[s->nombre_cartes++] = nouvelle;
+        CRYPTO_THREAD_unlock(s->verrou);
     }
-    if (n != 9 || strcmp(c[0], "CREATE_CARTE") || !nombre(c[2], &id) || id != s->compteur.prochain_id ||
-        s->nombre_cartes == NB_CARTES + MAX_BLOCS) return 0;
-    champs.titre = c[3]; champs.ville = c[4]; champs.pays = c[5];
-    champs.description = c[6]; champs.image_url = c[7]; champs.credit_image = c[8];
-    if (cartes_creer(&s->compteur, c[1], &champs, enregistrer_carte, NULL, &nouvelle) != CARTES_OK) return 0;
-    s->cartes[s->nombre_cartes++] = nouvelle;
-    return 1;
+    return r;
 }
 
 /* Fingerprint all card descriptions and current states for before/after comparisons. */
@@ -274,7 +257,11 @@ int redemarrer(Simulation *s)
     for (i = 0; i < nombre_entrees; ++i) {
         Entree *e = &s->journal[i];
         if (e->type == JOURNAL_CREATION) {
-            if (!rejouer_creation(s, e->texte)) return 0;
+            Carte *nouvelle = NULL;
+            if (s->nombre_cartes == NB_CARTES + MAX_BLOCS ||
+                cartes_rejouer_creation(&s->compteur, e->texte, &nouvelle) != CARTES_OK)
+                return 0;
+            s->cartes[s->nombre_cartes++] = nouvelle;
         } else if (e->type == JOURNAL_STATUT) {
             const char *dernier = strrchr(e->texte, '|');
             uint64_t id;
@@ -288,11 +275,9 @@ int redemarrer(Simulation *s)
                 legitimations_rejouer(s->legitimations, e->texte, e->hash, carte(s, id)) != LEGITIMATIONS_OK)
                 return 0;
         } else if (e->type == JOURNAL_RECOMMANDATION) {
-            RecommandationAction *a = &e->action;
-            RecommandationsResultat r = a->type == RECOMMANDER ?
-                recommandations_recommander(s->recommandations, connexion(s, a->auteur), carte(s, a->carte_id)) :
-                recommandations_repudier(s->recommandations, connexion(s, a->auteur), carte(s, a->carte_id));
-            if (r != RECOMMANDATIONS_OK) return 0;
+            if (recommandations_rejouer(s->recommandations, e->texte,
+                    carte(s, e->action.carte_id)) != RECOMMANDATIONS_OK)
+                return 0;
         } else {
             uint64_t battle_id, a, b;
             Carte *ca = NULL, *cb = NULL;

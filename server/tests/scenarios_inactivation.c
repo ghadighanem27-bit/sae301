@@ -115,6 +115,15 @@ int scenario_inactivation(Simulation *s, Bilan *bilan)
         redemarrer(s) && carte_lire(carte(s, 1)).statut == INACTIVE &&
             recommandations_actives(s->recommandations, 1) == 0,
         "Rejeu de la repudiation entre changements de statut : aucun transfert ni double comptage");
+    /* Preserve original username casing for DESACTIVER_CARTE and REACTIVER_CARTE. */
+    strcpy(s->comptes[0].pseudo, "Alice");
+    n = s->nombre;
+    VERIFIER(inactivations_reactiver(s->inactivations, 1, carte(s, 1)) == INACTIVATIONS_OK &&
+                 !strcmp(s->journal[n].texte, "REACTIVER_CARTE|Alice|1") &&
+                 inactivations_desactiver(s->inactivations, 1, carte(s, 1)) == INACTIVATIONS_OK &&
+                 !strcmp(s->journal[n + 1].texte, "DESACTIVER_CARTE|Alice|1") &&
+                 redemarrer(s) && carte_lire(carte(s, 1)).statut == INACTIVE,
+             "Casse conservee dans REACTIVER_CARTE|Alice|1 et DESACTIVER_CARTE|Alice|1");
     return 1;
 }
 

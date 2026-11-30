@@ -112,6 +112,26 @@ int scenario_revendications(Simulation *s, Bilan *bilan)
     VERIFIER(redemarrer(s) && s->nombre == n, "Rejeu des revendications successives sans nouvelle ecriture");
     etat_cartes(s, cartes_apres);
     VERIFIER(!strcmp(cartes_avant, cartes_apres), "Rejeu : proprietaires, createurs, valeurs et cartes identiques");
+    /* Verify original username casing preservation for "Alice". */
+    {
+        char sceau[65];
+        LegitimationVue vue;
+        strcpy(s->comptes[0].pseudo, "Alice");
+        VERIFIER(legitimations_legitimer(s->legitimations, 1, carte(s, 6)) == LEGITIMATIONS_OK &&
+            !strcmp(s->journal[s->nombre - 1].texte, "LEGITIMATION|Alice|6"),
+            "Casse conservee dans le bloc LEGITIMATION pour Alice");
+        VERIFIER(legitimations_authentifier(s->legitimations, 1, carte(s, 6), sceau) == LEGITIMATIONS_OK &&
+            !strcmp(s->journal[s->nombre - 1].texte, "AUTHENTIFICATION|Alice|6"),
+            "Casse conservee dans le bloc AUTHENTIFICATION pour Alice");
+        VERIFIER(legitimations_revendiquer(s->legitimations, 1, carte(s, 6)) == LEGITIMATIONS_OK &&
+            !strcmp(s->journal[s->nombre - 1].texte, "REVENDICATION|Alice|6") &&
+            !strcmp(carte_lire(carte(s, 6)).proprietaire, "Alice") &&
+            legitimations_lire(s->legitimations, 5, &vue) && !strcmp(vue.auteur, "Alice"),
+            "Revendication par Alice : OK_CLAIM, CARD (proprietaire) et LegitimationVue conservent 'Alice'");
+        VERIFIER(redemarrer(s) && !strcmp(carte_lire(carte(s, 6)).proprietaire, "Alice") &&
+            legitimations_lire(s->legitimations, 5, &vue) && !strcmp(vue.auteur, "Alice"),
+            "Rejeu : la casse 'Alice' est conservee apres redemarrage");
+    }
     return 1;
 }
 

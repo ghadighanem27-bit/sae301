@@ -11,19 +11,24 @@ typedef struct {
     int echec;
     char actions[64][96];
     char hash[65];
+    Legitimations *legitimations;
 } Stockage;
 typedef struct {
     int sessions;
+    CRYPTO_RWLOCK *verrou_chaine;
     CRYPTO_RWLOCK *verrou;
     Stockage stockage;
     Legitimations *legitimations;
     Recommandations *recommandations;
     Carte *cartes[6];
 } Test;
-/* Record an action unless the unit fixture simulates a storage failure. */
+/* Record an action unless the unit fixture simulates a storage failure.
+ * Also verify that state reads remain unblocked during persistence/mining. */
 static int enregistrer(void *ctx, const char *action, size_t taille, char hash[65])
 {
     Stockage *s = ctx;
+    if (s->legitimations)
+        (void)legitimations_est_legitime(s->legitimations, "alice", 1);
     if (s->echec) return 0;
     assert(taille == strlen(action) && taille < 96 && s->nombre < 64);
     strcpy(s->actions[s->nombre++], action);
@@ -38,10 +43,10 @@ static int enregistrer_carte(void *ctx, const char *action, size_t taille)
 /* Accept recommendation persistence in the unit fixture. */
 static int enregistrer_rec(void *ctx, const RecommandationAction *action)
 { (void)ctx; return action != NULL; }
-/* Build the cards, controllers and shared lock for the unit fixture. */
+/* Build the cards, controllers and distinct chain/state locks for the unit fixture. */
 static void ouvrir(Test *t)
 {
-    CartesCompteur compteur = {1};
+    CartesCompteur compteur = {1, NULL, NULL};
     CarteChamps champs = {"Titre", "  NEW   York  ", " Etats   Unis ", "Description", "", ""};
     static const char *const villes[] = {
         "  NEW   York  ", "new york", "Nice", "new york", "Ni\303\247e", "nice"
@@ -51,23 +56,28 @@ static void ouvrir(Test *t)
     };
     unsigned i;
     memset(t, 0, sizeof *t);
+    t->verrou_chaine = CRYPTO_THREAD_lock_new();
     t->verrou = CRYPTO_THREAD_lock_new();
-    t->legitimations = legitimations_creer((Comptes *)&t->sessions, t->verrou, enregistrer, &t->stockage);
-    t->recommandations = recommandations_creer((Comptes *)&t->sessions, t->verrou, enregistrer_rec, NULL);
-    assert(t->legitimations && t->recommandations);
+    t->legitimations = legitimations_creer((Comptes *)&t->sessions, t->verrou_chaine, t->verrou,
+        enregistrer, &t->stockage);
+    t->stockage.legitimations = t->legitimations;
+    t->recommandations = recommandations_creer((Comptes *)&t->sessions, t->verrou_chaine,
+        t->verrou, enregistrer_rec, NULL);
+    assert(t->verrou_chaine && t->verrou && t->legitimations && t->recommandations);
     for (i = 0; i < 6; ++i) {
         champs.ville = villes[i]; champs.pays = pays[i];
         assert(cartes_creer(&compteur, "alice", &champs, enregistrer_carte, NULL,
             &t->cartes[i]) == CARTES_OK);
     }
 }
-/* Release controllers, borrowed cards and the shared fixture lock. */
+/* Release controllers, borrowed cards and fixture locks. */
 static void fermer(Test *t)
 {
     unsigned i;
     legitimations_detruire(t->legitimations); recommandations_detruire(t->recommandations);
     for (i = 0; i < 6; ++i) carte_detruire(t->cartes[i]);
     CRYPTO_THREAD_lock_free(t->verrou);
+    CRYPTO_THREAD_lock_free(t->verrou_chaine);
 }
 /* Apply a card-status fixture under the shared lock. */
 static void statut(Test *t, unsigned i, CarteStatut s)
@@ -228,6 +238,15 @@ static void test_rejeu(void)
     VERIFIER(legitimations_rejouer(t.legitimations, "LEGITIMATION|chloe|1", "abc", t.cartes[0]) == LEGITIMATIONS_INVALIDES);
     memset(hash, 'g', 64); hash[64] = 0;
     VERIFIER(legitimations_rejouer(t.legitimations, "LEGITIMATION|chloe|1", hash, t.cartes[0]) == LEGITIMATIONS_INVALIDES);
+    /* Uppercase hex hashes must be rejected per docs/architecture.md section 4.1. */
+    memset(hash, 'A', 64); hash[64] = 0;
+    VERIFIER(legitimations_rejouer(t.legitimations, "LEGITIMATION|chloe|1", hash, t.cartes[0]) == LEGITIMATIONS_INVALIDES);
+    /* Verify Unicode NBSP normalization in carte_normaliser_texte. */
+    {
+        char norm[241];
+        carte_normaliser_texte("\xc2\xa0NEW\xc2\xa0\xc2\xa0York\xc2\xa0", norm);
+        VERIFIER(!strcmp(norm, "new york"));
+    }
     VERIFIER(t.stockage.nombre == nombre && !legitimations_lire(t.legitimations, nombre, &v));
     fermer(&restaure); fermer(&t);
 }

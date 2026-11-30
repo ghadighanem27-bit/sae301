@@ -18,6 +18,7 @@ $programmes = [ordered]@{
     Valeurs = @('tests/test_valeurs.c', 'src/controleur/valeur.c')
     Battles = @('tests/test_battles.c', 'src/controleur/battle.c')
     Legitimations = @('tests/test_legitimations.c', 'src/controleur/valeur.c', 'src/controleur/legitimation.c')
+    Erreurs = @('tests/test_erreurs.c', 'src/controleur/erreur.c')
     Scenarios = @(
         'tests/support/simulation.c',
         'tests/scenarios.c', 'tests/scenarios_cartes.c',

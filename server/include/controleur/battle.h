@@ -4,6 +4,7 @@
 
 #define BATTLES_DUREE 60
 #define BATTLES_LIMITE_EGALITES 5
+#define BATTLES_DELAI_RETRY_BDD 5
 #define BATTLES_ERREUR_TERMINEE "ERROR|409|Battle termin\303\251e"
 typedef struct Battles Battles;
 typedef enum { BATTLE_EN_COURS, BATTLE_ANNULATION, BATTLE_VICTOIRE,
@@ -16,36 +17,59 @@ typedef enum { BATTLES_OK, BATTLES_INVALIDES, BATTLES_NON_AUTHENTIFIE,
     BATTLES_EN_COURS, BATTLES_VOTE_INTERDIT, BATTLES_VOTE_DEJA_ENREGISTRE } BattlesResultat;
 typedef struct {
     uint64_t id, id_battle_precedente, carte_a, carte_b, gagnante;
+    char createur[33];
     int64_t fin_prevue;
     unsigned limite_egalites;
     size_t votes_a, votes_b, egalites;
     BattleFin type_fin;
 } BattleVue;
 typedef struct {
+    uint64_t id_battle;
+    uint64_t id_carte;
+} BattleVoteVue;
+typedef struct {
     void *contexte;
-    /* UTC secondes. NULL utilise time(NULL). Appele SOUS verrou. */
+    /* UTC seconds. NULL uses time(NULL). Called under chain mutex. */
     int64_t (*maintenant)(void *);
-    /* Append durable d'UN bloc au format docs/architecture.md.
-     * Retour 1 seulement apres commit ; echec = aucun bloc ajoute.
-     * Le callback ne modifie pas les projections et ne reprend pas le verrou. */
+    /* Durable append of ONE block matching docs/architecture.md.
+     * Return 1 only after commit; failure adds no block.
+     * Callback must not mutate projections or reacquire locks. */
     CartesEnregistrer enregistrer;
-    /* Notification apres ouverture, sous verrou, sans reentrance.
-     * Facultatif : le contexte RM-27 se lit via battles_lire. */
+    /* Post-opening notification invoked outside all locks (after releasing
+     * verrou_chaine and verrou_etat). Optional: RM-27 context is read via battles_lire. */
     void (*informer)(void *, const char *proprietaire, uint64_t id_battle);
+    /* Post-closing notification invoked outside all locks, providing the closed
+     * battle view and the affected loser recommendations for docs/socket.md pushes. */
+    void (*informer_fin)(void *, const BattleVue *battle,
+        const RecommandationTransfert *transferts, size_t nb_transferts);
 } BattlesServices;
-/* Une instance, meme verrou et memes recommandations que les autres modules.
- * Les cartes empruntees doivent survivre au controleur. Lifecycle sans clients.
- * Le constructeur n'ouvre aucun thread : rejouer d'abord la chaine verifiee. */
-Battles *battles_creer(Comptes *, CRYPTO_RWLOCK *, Recommandations *, BattlesServices);
+/* One instance per chain, with distinct verrou_chaine (validation/mining/SQL)
+ * and verrou_etat (brief RAM projection writes and concurrent reads).
+ * Borrowed cards must outlive the controller. Lifecycle is quiescent.
+ * Constructor starts no thread: replay the verified chain first. */
+Battles *battles_creer(Comptes *, CRYPTO_RWLOCK *verrou_chaine,
+    CRYPTO_RWLOCK *verrou_etat, Recommandations *, BattlesServices);
 void battles_detruire(Battles *);
+/* Historical wrappers that group several refusal causes into BATTLES_CONFLIT /
+ * BATTLES_INVALIDES. For exact RM-31 protocol errors, callers and the parser MUST
+ * use battles_lancer_detail and battles_voter_detail below. */
 BattlesResultat battles_lancer(Battles *, Connexion, Carte *, Carte *, uint64_t *id);
 BattlesResultat battles_voter(Battles *, Connexion, uint64_t battle, uint64_t carte);
-/* Detailed results for command handling. Card pointers may be NULL after lookup. */
+/* Detailed results for protocol command handling (exact RM-31 error mapping).
+ * Card pointers may be NULL after lookup. */
 BattlesResultat battles_lancer_detail(Battles *, Connexion, Carte *, Carte *, uint64_t *id);
 BattlesResultat battles_voter_detail(Battles *, Connexion, uint64_t battle, uint64_t carte);
 int battles_lire(Battles *, uint64_t id, BattleVue *);
-/* Parametres des futures ouvertures ; ne touche pas aux echeances existantes. */
+/* Enumerate all battles under verrou_etat (read) for GET_CONTEXT.
+ * Copies up to capacite entries into sortie (when non-NULL) and returns total count. */
+size_t battles_lister(Battles *, BattleVue *sortie, size_t capacite);
+/* Enumerate votes cast by pseudo (case-insensitive) under verrou_etat (read) for GET_CONTEXT.
+ * Copies up to capacite entries into sortie (when non-NULL) and returns total count. */
+size_t battles_lister_votes(Battles *, const char *pseudo, BattleVoteVue *sortie, size_t capacite);
+/* Parameters for future openings; does not alter existing deadlines or limits. */
 int battles_parametrer(Battles *, unsigned duree, unsigned limite);
+/* Configure RM-26 database retry interval in seconds (default BATTLES_DELAI_RETRY_BDD = 5). */
+int battles_parametrer_retry(Battles *, unsigned delai_retry_bdd);
 /* Tick sous le meme verrou que les clients. Reessaie aussi une relance dont
  * l'ecriture a echoue apres un resultat EGALITE durable. */
 BattlesResultat battles_expirer(Battles *);

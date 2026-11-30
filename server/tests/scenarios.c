@@ -37,15 +37,17 @@ static int scenarios(void)
     size_t i;
     if (!s) return 0;
     s->silencieux = 1;
+    s->verrou_chaine = CRYPTO_THREAD_lock_new();
     s->verrou = CRYPTO_THREAD_lock_new();
     puts("\nSCENARIOS RM-01 A RM-22 - chaque ligne indique le resultat attendu.");
-    if (!s->verrou) bilan.echecs = 1;
+    if (!s->verrou_chaine || !s->verrou) bilan.echecs = 1;
     else for (i = 0; i < sizeof groupes / sizeof *groupes; ++i)
         if (!groupes[i](s, &bilan)) break;
     printf("\nBilan : %u verifications reussies, %u echec(s).\n", bilan.verifies, bilan.echecs);
     puts("RM-08 : non testable sans implementation du gestionnaire de connexions.");
     liberer(s);
     if (s->verrou) CRYPTO_THREAD_lock_free(s->verrou);
+    if (s->verrou_chaine) CRYPTO_THREAD_lock_free(s->verrou_chaine);
     free(s);
     return bilan.echecs == 0;
 }

@@ -6,24 +6,27 @@
 
 struct Inactivations {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou;
+    CRYPTO_RWLOCK *verrou_chaine;
+    CRYPTO_RWLOCK *verrou_etat;
     Legitimations *legitimations;
     CartesEnregistrer enregistrer;
     void *contexte;
 };
 
-/* Create the status controller with borrowed dependencies and the shared state lock. */
-Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou,
-                                   Legitimations *legitimations, CartesEnregistrer enregistrer,
-                                   void *contexte)
+/* Create the status controller with borrowed dependencies and distinct chain/state locks. */
+Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
+                                   CRYPTO_RWLOCK *verrou_etat, Legitimations *legitimations,
+                                   CartesEnregistrer enregistrer, void *contexte)
 {
     Inactivations *i;
-    if (!sessions || !verrou || !legitimations)
+    if (!sessions || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat ||
+        !legitimations)
         return NULL;
     i = malloc(sizeof *i);
     if (i) {
         i->sessions = sessions;
-        i->verrou = verrou;
+        i->verrou_chaine = verrou_chaine;
+        i->verrou_etat = verrou_etat;
         i->legitimations = legitimations;
         i->enregistrer = enregistrer;
         i->contexte = contexte;
@@ -78,8 +81,8 @@ static void appliquer(Carte *carte, CarteStatut cible)
     carte_appliquer_statut(carte, cible);
 }
 
-/* Authenticate and validate under the shared write lock, then persist one status
- * action before projecting it. Failed persistence leaves the card unchanged. */
+/* Authenticate and validate under the chain mutex, persist one status action, then
+ * acquire the state write lock briefly to project it. */
 static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Carte *carte,
                                      CarteStatut cible)
 {
@@ -87,7 +90,7 @@ static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Cart
     InactivationsResultat resultat;
     if (!i)
         return INACTIVATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(i->verrou);
+    CRYPTO_THREAD_write_lock(i->verrou_chaine);
     if (!comptes_session(i->sessions, connexion, auteur)) {
         resultat = INACTIVATIONS_NON_AUTHENTIFIE;
         goto fin;
@@ -95,16 +98,17 @@ static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Cart
     resultat = valider(i, auteur, carte, cible);
     if (resultat != INACTIVATIONS_OK)
         goto fin;
-    comptes_cle_pseudo(auteur, auteur);
     snprintf(action, sizeof action, "%s|%s|%" PRIu64, nom_action(cible), auteur,
              carte_lire(carte).id);
     if (!i->enregistrer || i->enregistrer(i->contexte, action, strlen(action)) != 1) {
         resultat = INACTIVATIONS_STOCKAGE;
         goto fin;
     }
+    CRYPTO_THREAD_write_lock(i->verrou_etat);
     appliquer(carte, cible);
+    CRYPTO_THREAD_unlock(i->verrou_etat);
 fin:
-    CRYPTO_THREAD_unlock(i->verrou);
+    CRYPTO_THREAD_unlock(i->verrou_chaine);
     return resultat;
 }
 
@@ -157,15 +161,18 @@ InactivationsResultat inactivations_rejouer(Inactivations *i, const char *action
     snprintf(canonique, sizeof canonique, "%s|%s|%" PRIu64, nom_action(cible), auteur, identifiant);
     if (!identifiant || strcmp(canonique, action))
         return INACTIVATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(i->verrou);
+    CRYPTO_THREAD_write_lock(i->verrou_chaine);
     if (!carte || carte_lire(carte).id != identifiant) {
         resultat = INACTIVATIONS_CARTE_ABSENTE;
         goto fin;
     }
     resultat = valider(i, auteur, carte, cible);
-    if (resultat == INACTIVATIONS_OK)
+    if (resultat == INACTIVATIONS_OK) {
+        CRYPTO_THREAD_write_lock(i->verrou_etat);
         appliquer(carte, cible);
+        CRYPTO_THREAD_unlock(i->verrou_etat);
+    }
 fin:
-    CRYPTO_THREAD_unlock(i->verrou);
+    CRYPTO_THREAD_unlock(i->verrou_chaine);
     return resultat;
 }

@@ -20,15 +20,13 @@ typedef enum {
     INACTIVATIONS_STOCKAGE
 } InactivationsResultat;
 
-/* Borrow the same sessions, legitimacy projection and state lock as the other
- * controllers. Public operations acquire this lock; do not hold it on entry.
- * The persistence callback follows CartesEnregistrer: append exactly one block,
- * return 1 only after durable commit, and leave storage unchanged on failure.
- * It runs under the write lock and must not reenter or change the projection.
+/* Borrow the same sessions, legitimacy projection and distinct chain/state locks
+ * as the other controllers. Public operations acquire verrou_chaine for validation
+ * and persistence, then verrou_etat (write) only for the brief RAM state update.
  * Destroy after workers stop, before destroying the borrowed dependencies. */
-Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou,
-                                   Legitimations *legitimations, CartesEnregistrer enregistrer,
-                                   void *contexte);
+Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
+                                   CRYPTO_RWLOCK *verrou_etat, Legitimations *legitimations,
+                                   CartesEnregistrer enregistrer, void *contexte);
 void inactivations_detruire(Inactivations *inactivations);
 
 InactivationsResultat inactivations_desactiver(Inactivations *, Connexion, Carte *);

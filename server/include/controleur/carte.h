@@ -1,5 +1,6 @@
 #ifndef CARTE_H
 #define CARTE_H
+#include <openssl/crypto.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,7 +21,14 @@ typedef enum {
 } CartesResultat;
 
 typedef struct Carte Carte;
-typedef struct { uint64_t prochain_id; } CartesCompteur;
+typedef struct {
+    uint64_t prochain_id;
+    /* Optional: when both locks are non-NULL and distinct, cartes_creer and
+     * cartes_rejouer_creation acquire verrou_chaine during validation/persistence
+     * and verrou_etat (write) only for the brief RAM state update. */
+    CRYPTO_RWLOCK *verrou_chaine;
+    CRYPTO_RWLOCK *verrou_etat;
+} CartesCompteur;
 typedef struct {
     const char *titre, *ville, *pays, *description, *image_url, *credit_image;
 } CarteChamps;
@@ -71,5 +79,8 @@ void carte_reserver_battle(Carte *carte, int reservee);
 int carte_en_battle(const Carte *carte);
 int carte_appliquer_verification(Carte *carte, int verifiee);
 const char *carte_nom_statut(CarteStatut statut);
-/* RM-12: voir controleur/valeur.h. RM-21 reste externe a ce module. */
+/* Normalize a validated city or country name (trim/collapse ASCII and Unicode
+ * spaces, lowercase ASCII letters, preserve accents) for RM-14 / RM-19. */
+void carte_normaliser_texte(const char *entree, char sortie[241]);
+/* RM-12: see controleur/valeur.h. RM-21 remains external to this module. */
 #endif

@@ -10,21 +10,57 @@ int RAND_bytes(unsigned char *buf, int num)
 typedef struct {
     int64_t date;
     int echec, echec_relance;
-    unsigned nombre, notifications;
+    unsigned nombre, notifications, fins;
     char blocs[100][256];
+    Battles *battles;
+    CRYPTO_RWLOCK *verrou_chaine;
+    BattleVue derniere_fin;
+    RecommandationTransfert derniers_transferts[16];
+    size_t nb_derniers_transferts;
 } Stockage;
 static int64_t horloge(void *ctx) { return ((Stockage *)ctx)->date; }
-/* Record an action unless the unit fixture simulates a storage failure. */
+/* Record an action unless the unit fixture simulates a storage failure.
+ * Also verify that state reads remain unblocked during persistence/mining. */
 static int enregistrer(void *ctx, const char *bloc, size_t n)
 {
     Stockage *s = ctx;
+    BattleVue v;
+    if (s->battles)
+        (void)battles_lire(s->battles, 1, &v);
     if (s->echec || (s->echec_relance && !strncmp(bloc, "RELANCER_BATTLE", 14))) return 0;
     assert(n < 256 && s->nombre < 100);
     strcpy(s->blocs[s->nombre++], bloc); return 1;
 }
-/* Display a battle notification unless automated scenarios mute output. */
+/* Verify that notifications are invoked outside both chain and state locks. */
 static void informer(void *ctx, const char *pseudo, uint64_t id)
-{ Stockage *s = ctx; assert(pseudo && id); ++s->notifications; }
+{
+    Stockage *s = ctx;
+    BattleVue v;
+    assert(pseudo && id);
+    if (s->verrou_chaine) {
+        CRYPTO_THREAD_write_lock(s->verrou_chaine);
+        CRYPTO_THREAD_unlock(s->verrou_chaine);
+    }
+    if (s->battles)
+        assert(battles_lire(s->battles, id, &v));
+    ++s->notifications;
+}
+/* Verify that battle-end notifications run outside all locks with transfer details. */
+static void informer_fin(void *ctx, const BattleVue *battle,
+                         const RecommandationTransfert *transferts, size_t nb_transferts)
+{
+    Stockage *s = ctx;
+    assert(battle);
+    if (s->verrou_chaine) {
+        CRYPTO_THREAD_write_lock(s->verrou_chaine);
+        CRYPTO_THREAD_unlock(s->verrou_chaine);
+    }
+    s->derniere_fin = *battle;
+    s->nb_derniers_transferts = nb_transferts;
+    if (transferts && nb_transferts <= 16)
+        memcpy(s->derniers_transferts, transferts, nb_transferts * sizeof *transferts);
+    ++s->fins;
+}
 /* Accept fixture card creation without writing a journal entry. */
 static int enregistrer_carte(void *ctx, const char *s, size_t n)
 { (void)ctx; return s && n; }
@@ -34,6 +70,7 @@ static int enregistrer_recommandation(void *ctx, const RecommandationAction *a)
 typedef struct {
     int sessions;
     Stockage stockage;
+    CRYPTO_RWLOCK *verrou_chaine;
     CRYPTO_RWLOCK *verrou;
     Recommandations *r;
     Battles *b;
@@ -42,16 +79,21 @@ typedef struct {
 /* Create the independent battle fixture and its in-memory services. */
 static void ouvrir_test(Test *t)
 {
-    CartesCompteur compteur = {1};
+    CartesCompteur compteur = {1, NULL, NULL};
     CarteChamps champs = {"Titre", "Nice", "  FRANCE  ", "Description", "", ""};
     BattlesServices services;
     memset(t, 0, sizeof *t); t->stockage.date = 100;
+    t->verrou_chaine = CRYPTO_THREAD_lock_new();
     t->verrou = CRYPTO_THREAD_lock_new();
-    t->r = recommandations_creer((Comptes *)&t->sessions, t->verrou, enregistrer_recommandation, NULL);
+    t->stockage.verrou_chaine = t->verrou_chaine;
+    t->r = recommandations_creer((Comptes *)&t->sessions, t->verrou_chaine, t->verrou,
+        enregistrer_recommandation, NULL);
     services.contexte = &t->stockage; services.maintenant = horloge;
     services.enregistrer = enregistrer; services.informer = informer;
-    t->b = battles_creer((Comptes *)&t->sessions, t->verrou, t->r, services);
-    assert(t->b && t->r);
+    services.informer_fin = informer_fin;
+    t->b = battles_creer((Comptes *)&t->sessions, t->verrou_chaine, t->verrou, t->r, services);
+    t->stockage.battles = t->b;
+    assert(t->verrou_chaine && t->verrou && t->b && t->r);
     assert(!cartes_creer(&compteur, "alice", &champs, enregistrer_carte, NULL, &t->a));
     champs.pays = "france"; champs.ville = "Paris";
     assert(!cartes_creer(&compteur, "bruno", &champs, enregistrer_carte, NULL, &t->c));
@@ -60,12 +102,13 @@ static void ouvrir_test(Test *t)
     champs.pays = "France";
     assert(!cartes_creer(&compteur, "ALICE", &champs, enregistrer_carte, NULL, &t->meme));
 }
-/* Destroy battle controllers before their borrowed cards and lock. */
+/* Destroy battle controllers before their borrowed cards and locks. */
 static void fermer_test(Test *t)
 {
     battles_detruire(t->b); recommandations_detruire(t->r);
     carte_detruire(t->a); carte_detruire(t->c); carte_detruire(t->autre); carte_detruire(t->meme);
     CRYPTO_THREAD_lock_free(t->verrou);
+    CRYPTO_THREAD_lock_free(t->verrou_chaine);
 }
 static uint64_t lancer(Test *t)
 {
@@ -131,9 +174,57 @@ static void test_victoire(void)
     assert(battles_voter(t.b, 4, 1, 2) == BATTLES_TERMINEE);
     assert(battles_expirer(t.b) == BATTLES_STOCKAGE);
     assert(carte_lire(t.c).statut == ACTIVE);
+    /* RM-26: default 5s retry backoff before attempting storage again. */
     t.stockage.echec = 0;
+    t.stockage.date = 164;
+    assert(battles_expirer(t.b) == BATTLES_STOCKAGE);
+    t.stockage.date = 165;
     assert(battles_expirer(t.b) == BATTLES_OK);
-    assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_VICTOIRE && v.gagnante == 1);
+    assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_VICTOIRE && v.gagnante == 1 &&
+           !strcmp(v.createur, "alice"));
+    /* Verify post-battle push details: chloe merged (transferee=0), david moved (transferee=1). */
+    assert(t.stockage.fins == 1 && t.stockage.nb_derniers_transferts == 2);
+    assert(!strcmp(t.stockage.derniere_fin.createur, "alice"));
+    {
+        int vu_chloe = 0, vu_david = 0;
+        size_t idx;
+        for (idx = 0; idx < t.stockage.nb_derniers_transferts; ++idx) {
+            if (!strcmp(t.stockage.derniers_transferts[idx].auteur, "chloe")) {
+                assert(t.stockage.derniers_transferts[idx].transferee == 0);
+                vu_chloe = 1;
+            } else if (!strcmp(t.stockage.derniers_transferts[idx].auteur, "david")) {
+                assert(t.stockage.derniers_transferts[idx].transferee == 1);
+                vu_david = 1;
+            }
+        }
+        assert(vu_chloe && vu_david);
+    }
+    /* Verify GET_CONTEXT enumeration APIs for battles, votes and recommendations. */
+    {
+        BattleVue liste_b[4];
+        BattleVoteVue liste_v[4];
+        RecommandationVue liste_r[8];
+        assert(battles_lister(t.b, liste_b, 4) == 1 && liste_b[0].id == 1 &&
+               !strcmp(liste_b[0].createur, "alice"));
+        assert(battles_lister_votes(t.b, "CHLOE", liste_v, 4) == 1 &&
+               liste_v[0].id_battle == 1 && liste_v[0].id_carte == 1);
+        assert(battles_lister_votes(t.b, "david", liste_v, 4) == 0);
+        /* After transfer: chloe->1 active, chloe->2 inactive, david->2 inactive, david->1 active. */
+        size_t nb_r = recommandations_lister(t.r, liste_r, 8), k;
+        int c1_a = 0, c2_i = 0, d2_i = 0, d1_a = 0;
+        assert(nb_r == 4);
+        for (k = 0; k < nb_r; ++k) {
+            if (!strcmp(liste_r[k].auteur, "chloe") && liste_r[k].carte_id == 1 && liste_r[k].active)
+                ++c1_a;
+            if (!strcmp(liste_r[k].auteur, "chloe") && liste_r[k].carte_id == 2 && !liste_r[k].active)
+                ++c2_i;
+            if (!strcmp(liste_r[k].auteur, "david") && liste_r[k].carte_id == 2 && !liste_r[k].active)
+                ++d2_i;
+            if (!strcmp(liste_r[k].auteur, "david") && liste_r[k].carte_id == 1 && liste_r[k].active)
+                ++d1_a;
+        }
+        assert(c1_a == 1 && c2_i == 1 && d2_i == 1 && d1_a == 1);
+    }
     assert(carte_lire(t.c).statut == ARCHIVEE && !carte_lire(t.c).verifiee);
     assert(recommandations_actives(t.r, 1) == 2 && recommandations_actives(t.r, 2) == 0);
     assert(recommandations_repudier(t.r, 3, t.a) == RECOMMANDATIONS_OK);
@@ -184,11 +275,15 @@ static void test_egalites(void)
         assert(battles_lire(t.b, id, &v) && v.egalites == i);
         egalite(&t, id);
         if (i == 0) {
+            assert(battles_parametrer_retry(t.b, 2));
             t.stockage.echec_relance = 1;
             assert(battles_expirer(t.b) == BATTLES_STOCKAGE);
             assert(battles_lire(t.b, id, &v) && v.type_fin == BATTLE_EGALITE);
             assert(carte_en_battle(t.a));
             t.stockage.echec_relance = 0;
+            t.stockage.date += 1;
+            assert(battles_expirer(t.b) == BATTLES_STOCKAGE);
+            t.stockage.date += 1;
         }
         assert(battles_expirer(t.b) == BATTLES_OK);
         if (i < 5) {
@@ -264,12 +359,18 @@ static void test_reprise_en_cours(void)
     assert(battles_lire(restauration.b, 1, &v) && v.fin_prevue == 160 && v.limite_egalites == 5);
     assert(v.type_fin == BATTLE_EN_COURS && restauration.stockage.nombre == 0);
     assert(battles_rejouer(restauration.b, "VOTER_BATTLE|chloe|1|1|extra", NULL, NULL) == BATTLES_INVALIDES);
+    /* Leading zeros in decimal integer fields must be rejected per docs/architecture.md §4.2. */
+    assert(battles_rejouer(restauration.b, "LANCER_BATTLE|alice|02|1|2|200|5",
+        restauration.a, restauration.c) == BATTLES_INVALIDES);
+    assert(battles_rejouer(restauration.b, "VOTER_BATTLE|chloe|01|1", NULL, NULL) == BATTLES_INVALIDES);
+    assert(battles_rejouer(restauration.b, "VOTER_BATTLE|chloe|1|01", NULL, NULL) == BATTLES_INVALIDES);
+    assert(battles_rejouer(restauration.b, "RESULTAT_BATTLE|SERVEUR|01|ANNULATION||", NULL, NULL) == BATTLES_INVALIDES);
     fermer_test(&restauration); fermer_test(&t);
     puts("OK reprise avec temps restant et rejet des blocs malformes");
 }
 
 #ifdef TEST_THREADS
-/* Check the real Windows timer thread with a shared lock with an isolated fixture. */
+/* Check the real Windows timer thread with a shared lock and recoverable startup storage failure. */
 static void test_timer(void)
 {
     Test t;
@@ -285,7 +386,23 @@ static void test_timer(void)
     battles_arreter_timer(t.b);
     assert(t.stockage.nombre == 3);
     fermer_test(&t);
-    puts("OK thread timer et votes avec verrou Windows reel");
+
+    /* Overdue battle at startup with temporary storage failure: timer must still start and retry. */
+    ouvrir_test(&t); lancer(&t);
+    assert(battles_parametrer_retry(t.b, 1));
+    t.stockage.date = 160;
+    t.stockage.echec = 1;
+    assert(battles_demarrer_timer(t.b));
+    assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_EN_COURS);
+    CRYPTO_THREAD_write_lock(t.verrou_chaine);
+    t.stockage.echec = 0;
+    t.stockage.date = 161;
+    CRYPTO_THREAD_unlock(t.verrou_chaine);
+    Sleep(1500);
+    assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_ANNULATION);
+    battles_arreter_timer(t.b);
+    fermer_test(&t);
+    puts("OK thread timer, votes et reprise apres panne stockage avec verrou Windows reel");
 }
 #endif
 

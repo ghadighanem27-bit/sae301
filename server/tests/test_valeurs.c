@@ -5,6 +5,7 @@
 
 typedef struct {
     int session;
+    CRYPTO_RWLOCK *verrou_chaine;
     CRYPTO_RWLOCK *verrou;
     Recommandations *recommandations;
     Carte *a, *b, *c;
@@ -16,20 +17,26 @@ typedef struct {
 static int enregistrer_carte(void *ctx, const char *action, size_t taille)
 { (void)ctx; return action && taille; }
 
-/* Accept recommendation persistence in this unit fixture. */
+/* Accept recommendation persistence and verify reads stay unblocked during mining. */
 static int enregistrer_recommandation(void *ctx, const RecommandationAction *action)
-{ (void)ctx; return action != NULL; }
+{
+    Test *t = ctx;
+    if (t && t->recommandations)
+        (void)recommandations_actives(t->recommandations, action->carte_id);
+    return action != NULL;
+}
 
 /* Build three cards; deliberately repeat a in the collection. */
 static void ouvrir(Test *t)
 {
-    CartesCompteur compteur = {1};
+    CartesCompteur compteur = {1, NULL, NULL};
     CarteChamps champs = {"Titre", "Nice", "France", "Description", "", ""};
     memset(t, 0, sizeof *t);
+    t->verrou_chaine = CRYPTO_THREAD_lock_new();
     t->verrou = CRYPTO_THREAD_lock_new();
-    t->recommandations = recommandations_creer((Comptes *)&t->session, t->verrou,
-        enregistrer_recommandation, NULL);
-    assert(t->verrou && t->recommandations);
+    t->recommandations = recommandations_creer((Comptes *)&t->session, t->verrou_chaine,
+        t->verrou, enregistrer_recommandation, t);
+    assert(t->verrou_chaine && t->verrou && t->recommandations);
     assert(cartes_creer(&compteur, "alice", &champs, enregistrer_carte, NULL, &t->a) == CARTES_OK);
     assert(cartes_creer(&compteur, "alice", &champs, enregistrer_carte, NULL, &t->b) == CARTES_OK);
     assert(cartes_creer(&compteur, "bruno", &champs, enregistrer_carte, NULL, &t->c) == CARTES_OK);
@@ -37,12 +44,13 @@ static void ouvrir(Test *t)
     t->cartes[2] = t->c; t->cartes[3] = t->a;
 }
 
-/* Release recommendations before their borrowed cards and lock. */
+/* Release recommendations before their borrowed cards and locks. */
 static void fermer(Test *t)
 {
     recommandations_detruire(t->recommandations);
     carte_detruire(t->a); carte_detruire(t->b); carte_detruire(t->c);
     CRYPTO_THREAD_lock_free(t->verrou);
+    CRYPTO_THREAD_lock_free(t->verrou_chaine);
 }
 
 /* Report one completed behavior check. */

@@ -26,19 +26,23 @@ typedef enum {
  * Synchronous callback: do not reenter, retain pointers or mutate projection.
  */
 typedef int (*RecommandationsEnregistrer)(void *, const RecommandationAction *);
-/* Borrow the shared chain/state mutex and authenticated sessions. All instances
- * must use ONE projection for the chain. Other modules must hold this same
- * mutex when changing/destroying cards or replaying state. Public operations
- * lock it themselves: caller must not already hold it. Lifecycle is quiescent.
+/* Borrow the distinct chain mutex (validation + persistence/mining) and state
+ * rwlock (RAM projection writes and concurrent reads), plus authenticated
+ * sessions. verrou_chaine and verrou_etat must be distinct non-NULL locks.
+ * Public operations lock them in order: verrou_chaine then verrou_etat.
  */
 Recommandations *recommandations_creer(Comptes *sessions,
-    CRYPTO_RWLOCK *verrou_etat, RecommandationsEnregistrer enregistrer, void *contexte);
+    CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
+    RecommandationsEnregistrer enregistrer, void *contexte);
 void recommandations_detruire(Recommandations *r);
+/* Historical wrappers that collapse inactive and archived refusals into
+ * RECOMMANDATIONS_STATUT_INTERDIT. For exact RM-31 protocol errors, callers and
+ * the parser MUST use recommandations_traiter below. */
 RecommandationsResultat recommandations_recommander(Recommandations *r,
     Connexion connexion, const Carte *carte);
 RecommandationsResultat recommandations_repudier(Recommandations *r,
     Connexion connexion, const Carte *carte);
-/* Command handling with distinct inactive and archived statuses. */
+/* Detailed command handling with distinct inactive and archived statuses (RM-31). */
 RecommandationsResultat recommandations_traiter(Recommandations *, Connexion,
     const Carte *, RecommandationType);
 /* Encode RECOMMANDER|author|card or REPUDIER|author|card into a caller buffer.
@@ -47,15 +51,32 @@ size_t recommandations_serialiser(const RecommandationAction *, char *, size_t);
 /* Replay a recorded block payload after chain verification, in global order. */
 RecommandationsResultat recommandations_rejouer(Recommandations *,
     const char *bloc, const Carte *);
-/* Nombre d'auteurs distincts actifs ; la formule RM-12 est dans valeur.c. */
+typedef struct {
+    char auteur[33];
+    uint64_t carte_id;
+    int active;
+} RecommandationVue;
+typedef struct {
+    char auteur[33];
+    /* 1 if moved to the winning card (push false on loser + true on winner);
+     * 0 if deactivated only because the author already recommended the winner. */
+    int transferee;
+} RecommandationTransfert;
+/* Distinct active authors count; the RM-12 formula lives in valeur.c. */
 size_t recommandations_actives(Recommandations *r, uint64_t carte_id);
-/* Lecture sans prise de verrou pour RM-12/13 : l'appelant DOIT detenir
- * le verrou d'etat partage pendant toute la lecture cartes + recommandations. */
+/* Unlocked read for RM-12/13: caller MUST hold verrou_etat (read or write)
+ * across cards and recommendations reads. */
 size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t carte_id);
-/* Projection RM-17 sans allocation ni persistance, sous verrou d'ecriture.
- * Les anciens blocs restent intacts ; les doublons actifs sont fusionnes. */
-void recommandations_transferer_verrouillees(Recommandations *r,
-    uint64_t perdante, uint64_t gagnante);
+/* Enumerate recommendations under verrou_etat (read) for GET_CONTEXT.
+ * Copies up to capacite entries into sortie (when non-NULL) and returns the total count. */
+size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, size_t capacite);
+/* Project a battle transfer under verrou_etat (write), merging active duplicates.
+ * Copies up to capacite affected authors into transferts (when non-NULL) so the server
+ * can push REC|pseudo|idPerdante|false and REC|pseudo|idGagnante|true per docs/socket.md.
+ * Returns the total number of active recommendations affected on perdante. */
+size_t recommandations_transferer_verrouillees(Recommandations *r,
+    uint64_t perdante, uint64_t gagnante,
+    RecommandationTransfert *transferts, size_t capacite);
 /* State restoration ONLY from validated chain/state, before serving clients.
  * Feed every historical recommendation, with its CURRENT card and active flag.
  * This also permits restoring a recommendation already transferred by RM-17
