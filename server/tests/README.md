@@ -2,29 +2,43 @@
 
 ## Une seule commande
 
-Depuis la racine du projet, dans PowerShell :
+Sous **Linux Debian** (depuis `server/`) :
+
+```bash
+cd server
+make test
+```
+
+Sous **Windows** (depuis la racine du projet, dans PowerShell) :
 
 ```powershell
 ./server/tests/lancer_tests.ps1
 ```
 
-Le script compile et execute successivement les quatre suites : valeurs,
-battles, legitimations et scenarios RM-01 a RM-22. Il ne demande aucune saisie.
-GCC est cherche dans le PATH, puis dans CodeBlocks. Chaque executable est cree
-dans le dossier temporaire puis supprime. Une erreur de compilation ou de test
-arrete le script avec une erreur.
+Ou avec le vrai thread de temporisation sous Windows :
+
+```powershell
+./server/tests/lancer_tests.ps1 -Threads
+```
+
+Le script / `Makefile` compile et execute successivement les cinq suites :
+valeurs, battles (avec `-DTEST_THREADS` et `pthread` sous Linux), legitimations,
+erreurs (RM-31) et scenarios RM-01 a RM-22. Il ne demande aucune saisie. Une
+erreur de compilation ou de test arrete l'execution avec un code d'erreur.
 
 Resultats attendus :
 
 - 14 tests de valeurs reussis ;
-- tous les groupes de tests battles reussis ;
-- 98 verifications de legitimations reussies ;
-- 216 verifications de scenarios reussies.
+- tous les groupes de tests battles reussis (dont timer multithread et reprise sur panne stockage) ;
+- 100 verifications de legitimations reussies ;
+- toutes les correspondances d'erreurs RM-31 verifiees ;
+- 222 verifications de scenarios reussies.
 
-Sous Windows, on peut aussi activer le test du vrai thread de temporisation :
+Pour nettoyer les binaires generes sous Linux :
 
-```powershell
-./server/tests/lancer_tests.ps1 -Threads
+```bash
+cd server
+make clean
 ```
 
 Il n'y a plus de terminal interactif ni de lanceurs separes. Les assertions
@@ -34,10 +48,12 @@ restent actives : ne pas compiler les tests avec `-DNDEBUG`.
 
 | Fichier | Responsabilite |
 |---|---|
-| `lancer_tests.ps1` | Compilation et execution de toutes les suites |
+| `../Makefile` | Compilation et execution des cinq suites sous Linux Debian (`make test`, `make clean`) |
+| `lancer_tests.ps1` | Compilation et execution des cinq suites sous Windows (PowerShell) |
 | `test_valeurs.c` | Tests unitaires des recommandations et valeurs des proprietaires |
-| `test_battles.c` | Tests unitaires des battles, du rejeu et du timer |
-| `test_legitimations.c` | Tests unitaires des trois actions et du rejeu invalide |
+| `test_battles.c` | Tests unitaires des battles, du rejeu, du backoff RM-26, des enumerations et du timer |
+| `test_legitimations.c` | Tests unitaires des trois actions, normalisation Unicode et rejeu invalide |
+| `test_erreurs.c` | Tests unitaires des correspondances d'erreurs du protocole (RM-31) |
 | `scenarios.c` et `scenarios.h` | Programme de scenarios automatiques et bilan des verifications |
 | `scenarios_cartes.c` | Cartes, comptes, recommandations et valeurs |
 | `scenarios_battles.c` | Lancement, votes, resultats, restauration et pannes du stockage |
@@ -68,13 +84,15 @@ anglais et restent sous 200 lignes de code, hors commentaires et lignes vides.
 | RM-20 | Transfert immediat, revendications successives et conservation des recommandations/legitimites |
 | RM-21 | Badge sans valeur supplementaire, sceau conserve au rejeu et badge perdu a l'archivage |
 | RM-22 | Proprietaire legitime, refus pendant une battle, reactivation sans legitimation, conservation des valeurs/badges, repudiation sur INACTIVE, archivage definitif et rejeu |
+| RM-26, RM-28, RM-31 | Delai de reprise BDD 5 s, separation `verrou_chaine`/`verrou_etat` (lectures non bloquees pendant persistance) et codes/libelles d'erreurs du protocole |
 
 ## Integration RM-22
 
 Compiler `src/controleur/inactivation.c` avec les autres controleurs. Creer une
-instance `Inactivations` avec les sessions, les legitimations et leur meme verrou
-partage. Les fonctions publiques prennent ce verrou ; ne pas les appeler en le
-detenant deja. Detruire cette instance avant les legitimations et les sessions.
+instance `Inactivations` avec les sessions, les deux verrous distincts
+(`verrou_chaine` et `verrou_etat`) et les legitimations. Les fonctions publiques
+prennent `verrou_chaine` puis `verrou_etat` ; ne pas les appeler en les detenant
+deja. Detruire cette instance avant les legitimations et les sessions.
 
 Le parser appelle `inactivations_desactiver` pour `DEACTIVATE` et
 `inactivations_reactiver` pour `ACTIVATE`. Le callback de persistance doit ajouter
@@ -102,7 +120,8 @@ sont testees pour verifier l'absence de modification partielle et la reprise.
 Les vrais controleurs metier sont utilises. Les sessions, le stockage et le
 hasard sont simules ; l'horloge est avancee par le code de test. Les verrous par
 defaut detectent les acquisitions recursives sans prouver les acces concurrents.
-L'option `-Threads` exerce le timer avec un verrou Windows reel.
+L'option `-Threads` (Windows) ou `make test` (Linux Debian) exerce le timer avec
+un vrai verrou systeme (`CRITICAL_SECTION` ou `pthread_mutex_t`).
 
 Le journal est chaine par SHA-256(hash precedent + texte), sans minage ni format
 de bloc de production. Le sceau correspond au hash de l'entree d'authentification.
@@ -111,9 +130,8 @@ ils sont perdus a la fin du programme. Le hachage des mots de passe utilise le
 vrai SHA-256 local, avec un generateur de sels de demonstration.
 
 RM-08 reseau, PostgreSQL, le minage reel et la communication client-serveur ne
-sont pas testes ici. Le statut INACTIVE de la carte 5 est une donnee de depart ;
-le controleur complet RM-22 n'est pas implemente. Les limites de 512 actions et
-64 comptes sont celles du banc de test, pas des quotas metier.
+sont pas testes ici. Les limites de 512 actions et 64 comptes sont celles du banc
+de test, pas des quotas metier.
 
 Ne jamais inclure `tests/support` dans les chemins de compilation de production.
 Les contrats metier sont dans `server/include/controleur/`.

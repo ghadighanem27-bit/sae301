@@ -1,1 +1,6 @@
 *.exe
+test_valeurs
+test_battles
+test_legitimations
+test_erreurs
+scenarios

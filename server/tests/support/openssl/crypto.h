@@ -5,8 +5,13 @@ void OPENSSL_cleanse(void *, size_t);
 int CRYPTO_memcmp(const void *, const void *, size_t);
 /* Test double only. Never add tests/support to production include paths. */
 #ifdef TEST_THREADS
+#ifdef _WIN32
 #include <windows.h>
 typedef CRITICAL_SECTION CRYPTO_RWLOCK;
+#else
+#include <pthread.h>
+typedef pthread_mutex_t CRYPTO_RWLOCK;
+#endif
 #else
 typedef struct { int locked; } CRYPTO_RWLOCK;
 #endif

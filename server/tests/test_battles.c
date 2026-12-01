@@ -1,7 +1,13 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "controleur/battle.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <time.h>
+#endif
 
 static int tirages;
 /* Provide demonstration randomness; production uses OpenSSL instead. */
@@ -370,7 +376,20 @@ static void test_reprise_en_cours(void)
 }
 
 #ifdef TEST_THREADS
-/* Check the real Windows timer thread with a shared lock and recoverable startup storage failure. */
+/* Sleep for the requested duration in milliseconds on Windows or POSIX. */
+static void attendre_ms(unsigned ms)
+{
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    struct timespec pause;
+    pause.tv_sec = (time_t)(ms / 1000);
+    pause.tv_nsec = (long)((ms % 1000) * 1000000L);
+    nanosleep(&pause, NULL);
+#endif
+}
+
+/* Check the real timer thread with a real lock and recoverable startup storage failure. */
 static void test_timer(void)
 {
     Test t;
@@ -381,7 +400,7 @@ static void test_timer(void)
     CRYPTO_THREAD_write_lock(t.verrou);
     t.stockage.date = 160;
     CRYPTO_THREAD_unlock(t.verrou);
-    Sleep(1500);
+    attendre_ms(1500);
     assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_VICTOIRE);
     battles_arreter_timer(t.b);
     assert(t.stockage.nombre == 3);
@@ -398,11 +417,11 @@ static void test_timer(void)
     t.stockage.echec = 0;
     t.stockage.date = 161;
     CRYPTO_THREAD_unlock(t.verrou_chaine);
-    Sleep(1500);
+    attendre_ms(1500);
     assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_ANNULATION);
     battles_arreter_timer(t.b);
     fermer_test(&t);
-    puts("OK thread timer, votes et reprise apres panne stockage avec verrou Windows reel");
+    puts("OK thread timer, votes et reprise apres panne stockage avec verrou reel");
 }
 #endif
 

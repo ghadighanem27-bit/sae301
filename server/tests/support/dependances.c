@@ -6,6 +6,7 @@
 /* Session/account and lock doubles: no network, passwords or crypto needed.
  * Detects recursive acquisition; does not test concurrent execution. */
 #ifdef TEST_THREADS
+#ifdef _WIN32
 /* Allocate the selected fixture lock implementation. */
 CRYPTO_RWLOCK *CRYPTO_THREAD_lock_new(void)
 {
@@ -13,14 +14,31 @@ CRYPTO_RWLOCK *CRYPTO_THREAD_lock_new(void)
     if (v) InitializeCriticalSection(v);
     return v;
 }
-/* Acquire the fixture lock and detect recursive use in the default double. */
+/* Acquire the fixture lock for shared read access. */
 int CRYPTO_THREAD_read_lock(CRYPTO_RWLOCK *v) { EnterCriticalSection(v); return 1; }
-/* Acquire the fixture lock for exclusive state access. */
+/* Acquire the fixture lock for exclusive write access. */
 int CRYPTO_THREAD_write_lock(CRYPTO_RWLOCK *v) { EnterCriticalSection(v); return 1; }
 /* Release the fixture lock. */
 int CRYPTO_THREAD_unlock(CRYPTO_RWLOCK *v) { LeaveCriticalSection(v); return 1; }
 /* Release a fixture lock after the workers have stopped. */
 void CRYPTO_THREAD_lock_free(CRYPTO_RWLOCK *v) { DeleteCriticalSection(v); free(v); }
+#else
+/* Allocate a POSIX mutex for multithreaded Linux tests. */
+CRYPTO_RWLOCK *CRYPTO_THREAD_lock_new(void)
+{
+    CRYPTO_RWLOCK *v = malloc(sizeof *v);
+    if (v && pthread_mutex_init(v, NULL) != 0) { free(v); return NULL; }
+    return v;
+}
+/* Acquire the POSIX fixture mutex for shared read access. */
+int CRYPTO_THREAD_read_lock(CRYPTO_RWLOCK *v) { return pthread_mutex_lock(v) == 0; }
+/* Acquire the POSIX fixture mutex for exclusive write access. */
+int CRYPTO_THREAD_write_lock(CRYPTO_RWLOCK *v) { return pthread_mutex_lock(v) == 0; }
+/* Release the POSIX fixture mutex. */
+int CRYPTO_THREAD_unlock(CRYPTO_RWLOCK *v) { return pthread_mutex_unlock(v) == 0; }
+/* Destroy and free the POSIX fixture mutex after workers stop. */
+void CRYPTO_THREAD_lock_free(CRYPTO_RWLOCK *v) { pthread_mutex_destroy(v); free(v); }
+#endif
 #else
 /* Allocate the selected fixture lock implementation. */
 CRYPTO_RWLOCK *CRYPTO_THREAD_lock_new(void) { return calloc(1, sizeof(CRYPTO_RWLOCK)); }
