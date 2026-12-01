@@ -21,7 +21,7 @@ Ou avec le vrai thread de temporisation sous Windows :
 ./server/tests/lancer_tests.ps1 -Threads
 ```
 
-Le script / `Makefile` compile et execute successivement les cinq suites :
+Le `Makefile` compile et execute successivement les six suites (le script PowerShell, les cinq premieres : `test_reseau` utilise les sockets POSIX et ne tourne que sous Linux) :
 valeurs, battles (avec `-DTEST_THREADS` et `pthread` sous Linux), legitimations,
 erreurs (RM-31) et scenarios RM-01 a RM-22. Il ne demande aucune saisie. Une
 erreur de compilation ou de test arrete l'execution avec un code d'erreur.
@@ -32,7 +32,8 @@ Resultats attendus :
 - tous les groupes de tests battles reussis (dont timer multithread et reprise sur panne stockage) ;
 - 100 verifications de legitimations reussies ;
 - toutes les correspondances d'erreurs RM-31 verifiees ;
-- 222 verifications de scenarios reussies.
+- 222 verifications de scenarios reussies ;
+- 32 verifications reseau reussies (`test_reseau`, environ 7 s : sockets reelles sur 127.0.0.1).
 
 Pour nettoyer les binaires generes sous Linux :
 
@@ -54,6 +55,7 @@ restent actives : ne pas compiler les tests avec `-DNDEBUG`.
 | `test_battles.c` | Tests unitaires des battles, du rejeu, du backoff RM-26, des enumerations et du timer |
 | `test_legitimations.c` | Tests unitaires des trois actions, normalisation Unicode et rejeu invalide |
 | `test_erreurs.c` | Tests unitaires des correspondances d'erreurs du protocole (RM-31) |
+| `test_reseau.c` | RM-08/RM-27 et arret propre : sessions (limite de 20, delai de 60 s, LOGIN unique), serveur TCP reel (un thread par client, trames, parallelisme, 21e client refuse en 503, liberation a la deconnexion, `stop` console, `SERVER_SHUTDOWN`, 503 pendant l'arret, jointure des threads) |
 | `scenarios.c` et `scenarios.h` | Programme de scenarios automatiques et bilan des verifications |
 | `scenarios_cartes.c` | Cartes, comptes, recommandations et valeurs |
 | `scenarios_battles.c` | Lancement, votes, resultats, restauration et pannes du stockage |

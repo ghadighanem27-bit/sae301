@@ -29,6 +29,9 @@ void comptes_deconnecter(Comptes *c, Connexion id);
 size_t comptes_connexions(Comptes *c);
 /* Copies session identity only; never exposes credentials to client modules. */
 int comptes_session(Comptes *c, Connexion id, char pseudo[33]);
+/* RM-08 parameters: simultaneous connections and authentication delay (s). */
+#define COMPTES_MAX_CONNEXIONS 20
+#define COMPTES_DELAI_AUTHENTIFICATION 60
 #define COMPTES_ERREUR_COMPLET "ERROR|503|Serveur complet"
 #define COMPTES_ERREUR_EXPIRE "ERROR|408|D\303\251lai d\303\251pass\303\251"
 #define COMPTES_ERREUR_CONNECTE "ERROR|409|Utilisateur d\303\251j\303\240 connect\303\251"
