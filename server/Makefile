@@ -1,14 +1,21 @@
 # Makefile for the SAE-301 C server controllers and test suites (Linux Debian).
 # Usage:
-#   make test   - build and run all controller unit and scenario tests
-#   make clean  - remove generated test binaries
-#
-# When the remaining server modules (main, network, parser, persistence) are
-# integrated, add the final server target linking -lcrypto -lpq -pthread.
+#   make serveur - build the server (needs libssl-dev; -lpq added with persistence)
+#   make test    - build and run all controller, network and scenario tests
+#   make clean   - remove generated binaries
 
 CC ?= gcc
 CFLAGS := -std=c11 -Wall -Wextra -Werror -pedantic -Itests/support -Iinclude
 PTHREAD_FLAGS := -pthread
+# Production flags: never include tests/support (OpenSSL test doubles).
+SERVER_CFLAGS := -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude
+
+SERVER_BIN := serveur
+SERVER_SRCS := src/main.c src/reseau/serveur.c src/reseau/sessions.c \
+	src/reseau/console.c src/controleur/compte.c
+RESEAU_TEST_SRCS := tests/test_reseau.c src/reseau/serveur.c src/reseau/sessions.c \
+	src/reseau/console.c src/controleur/compte.c \
+	tests/support/crypto_simulation.c src/sha256.c
 
 COMMON_TEST_SRCS := \
 	tests/support/dependances.c \
@@ -20,12 +27,19 @@ BATTLES_BIN := tests/test_battles
 LEGITIMATIONS_BIN := tests/test_legitimations
 ERREURS_BIN := tests/test_erreurs
 SCENARIOS_BIN := tests/scenarios
+RESEAU_BIN := tests/test_reseau
 
-TEST_BINS := $(VALEURS_BIN) $(BATTLES_BIN) $(LEGITIMATIONS_BIN) $(ERREURS_BIN) $(SCENARIOS_BIN)
+TEST_BINS := $(VALEURS_BIN) $(BATTLES_BIN) $(LEGITIMATIONS_BIN) $(ERREURS_BIN) $(SCENARIOS_BIN) $(RESEAU_BIN)
 
 .PHONY: all test clean
 
 all: test
+
+$(SERVER_BIN): $(SERVER_SRCS)
+	$(CC) $(SERVER_CFLAGS) $(PTHREAD_FLAGS) $^ -o $@ -lcrypto
+
+$(RESEAU_BIN): $(RESEAU_TEST_SRCS)
+	$(CC) $(CFLAGS) $(PTHREAD_FLAGS) $^ -o $@
 
 $(VALEURS_BIN): $(COMMON_TEST_SRCS) tests/test_valeurs.c src/controleur/valeur.c
 	$(CC) $(CFLAGS) $^ -o $@
@@ -56,6 +70,7 @@ test: $(TEST_BINS)
 	./$(LEGITIMATIONS_BIN)
 	./$(ERREURS_BIN)
 	./$(SCENARIOS_BIN)
+	./$(RESEAU_BIN)
 
 clean:
-	rm -f $(TEST_BINS)
+	rm -f $(TEST_BINS) $(SERVER_BIN)

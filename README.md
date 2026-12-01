@@ -70,7 +70,17 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 
 ## Compilation et lancement
 
-Les instructions de compilation, de lancement du serveur et des clients, et d'exécution des tests seront ajoutées en phase 2, avec le code.
+Serveur (Linux Debian, paquet `libssl-dev` requis), depuis `server/` :
+
+```bash
+make serveur              # compile le binaire ./serveur
+./serveur [port] [ip]     # par défaut : port 8000, toutes les interfaces
+make test                 # toutes les suites de tests du serveur
+```
+
+Arrêt propre : taper `stop` dans la console du serveur, ou envoyer `SIGINT` (Ctrl+C) / `SIGTERM`. Le serveur ferme sa socket d'écoute, envoie `SERVER_SHUTDOWN` à chaque client, termine les requêtes en cours, joint tous les threads puis libère ses ressources (`docs/socket.md` §6).
+
+Les instructions de lancement du client seront ajoutées avec son code.
 
 ## Avancement
 
