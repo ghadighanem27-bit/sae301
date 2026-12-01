@@ -15,10 +15,15 @@ This is more readable than writing 0 and -1 everywhere.*/
 
 
 /** Returns the connection string ($SAE_DB_CONNINFO or a local default). */
-const char *db_default_conninfo(void);
+const char *bd_chaine_connexion_defaut(void);
  
 /** Connects to PostgreSQL. On failure the server runs without database (memory-only mode). */
-int  db_connect(const char *connection_string);
+int  bd_connecter(const char *chaine_connexion);
  
 /** Closes the connection. */
-void db_close(void);
+void bd_fermer(void);
+
+/** Returns 1 if the server runs without database. */
+int  bd_est_en_memoire_seule(void); 
+
+#endif 
