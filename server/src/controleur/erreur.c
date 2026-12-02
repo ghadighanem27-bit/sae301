@@ -9,6 +9,12 @@
 #define NON_LEGITIME "ERROR|403|Non l\303\251gitim\303\251 pour cette carte"
 #define BATTLE_DEJA_EN_COURS "ERROR|409|Battle d\303\251j\303\240 en cours"
 
+/**
+ * Maps the result of a card operation to a protocol error
+ *
+ * @param r card operation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *cartes_erreur(CartesResultat r)
 {
     switch (r) {
@@ -21,6 +27,12 @@ const char *cartes_erreur(CartesResultat r)
     }
 }
 
+/**
+ * Maps the result of an account operation to a protocol error
+ *
+ * @param r account operation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *comptes_erreur(ComptesResultat r)
 {
     switch (r) {
@@ -36,6 +48,12 @@ const char *comptes_erreur(ComptesResultat r)
     }
 }
 
+/**
+ * Maps the result of a recommendation operation to a protocol error
+ *
+ * @param r detailed recommendation operation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *recommandations_erreur(RecommandationsResultat r)
 {
     switch (r) {
@@ -52,6 +70,12 @@ const char *recommandations_erreur(RecommandationsResultat r)
     }
 }
 
+/**
+ * Maps the result of a battle operation to a protocol error
+ *
+ * @param r detailed battle operation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *battles_erreur(BattlesResultat r)
 {
     switch (r) {
@@ -74,6 +98,12 @@ const char *battles_erreur(BattlesResultat r)
     }
 }
 
+/**
+ * Maps the result of a legitimation operation to a protocol error
+ *
+ * @param r legitimation operation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *legitimations_erreur(LegitimationsResultat r)
 {
     switch (r) {
@@ -93,6 +123,12 @@ const char *legitimations_erreur(LegitimationsResultat r)
     }
 }
 
+/**
+ * Maps the result of an activation or deactivation to a protocol error
+ *
+ * @param r activation or deactivation result
+ * @return RM-31 error payload without TCP framing, or NULL on success
+ */
 const char *inactivations_erreur(InactivationsResultat r)
 {
     switch (r) {

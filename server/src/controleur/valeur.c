@@ -1,9 +1,14 @@
 #include "controleur/valeur.h"
 #include <string.h>
 
-/*
- * Compute the card value from distinct active recommendations; archived cards always
- * contribute zero. The caller holds the shared state lock.
+/**
+ * Computes the card value from distinct active recommendations. Archived cards have zero
+ * value. The caller holds the shared state lock
+ *
+ * @param r recommendation controller
+ * @param carte card to value
+ * @param valeur output card value
+ * @return 1 on success, 0 on invalid input with the output unchanged
  */
 int valeurs_calculer_carte(const Recommandations *r, const Carte *carte, size_t *valeur)
 {
@@ -17,9 +22,16 @@ int valeurs_calculer_carte(const Recommandations *r, const Carte *carte, size_t 
     return 1;
 }
 
-/*
- * Sum values of cards currently owned by the canonical username, ignoring repeated card IDs.
- * The caller supplies the complete card collection and holds the shared state lock.
+/**
+ * Sums values of cards currently owned by the canonical username, ignoring repeated card IDs.
+ * The caller supplies the complete card collection and holds the shared state lock
+ *
+ * @param r recommendation controller
+ * @param cartes complete collection of current cards
+ * @param nombre number of cards in the collection
+ * @param pseudo owner's username
+ * @param valeur output total value
+ * @return 1 on success, 0 on invalid input or overflow with the output unchanged
  */
 int valeurs_calculer_utilisateur(const Recommandations *r, const Carte *const *cartes,
                                  size_t nombre, const char *pseudo, size_t *valeur)
@@ -54,15 +66,31 @@ int valeurs_calculer_utilisateur(const Recommandations *r, const Carte *const *c
     return 1;
 }
 
-/* Recompute the current card value without a cache. The caller holds the shared state lock. */
+/**
+ * Recomputes the current card value without a cache. The caller holds the shared state lock
+ *
+ * @param r recommendation controller
+ * @param carte card to recompute
+ * @param valeur output card value
+ * @return 1 on success, 0 on invalid input with the output unchanged
+ */
 int valeurs_recalculer_carte(const Recommandations *r, const Carte *carte, size_t *valeur)
 {
     return valeurs_calculer_carte(r, carte, valeur);
 }
 
-/*
- * Read both owners' totals after an ownership change has been applied under the shared write
- * lock. Publish both outputs only if both calculations succeed.
+/**
+ * Reads both owners' totals after an ownership change has been applied under the shared write
+ * lock. Publish both outputs only if both calculations succeed
+ *
+ * @param r recommendation controller
+ * @param cartes complete collection of current cards
+ * @param nombre number of cards in the collection
+ * @param ancien previous owner's username
+ * @param nouveau new owner's username
+ * @param valeur_ancien output total for the previous owner
+ * @param valeur_nouveau distinct output total for the new owner
+ * @return 1 on success, 0 on invalid input or overflow with both outputs unchanged
  */
 int valeurs_apres_changement_proprietaire(const Recommandations *r, const Carte *const *cartes,
                                           size_t nombre, const char *ancien, const char *nouveau,
@@ -78,9 +106,15 @@ int valeurs_apres_changement_proprietaire(const Recommandations *r, const Carte 
     return 1;
 }
 
-/*
- * Read both card values after the battle result has been applied under the shared write
- * lock. This function neither selects a winner nor transfers recommendations.
+/**
+ * Reads both card values after the battle result has been applied under the shared write lock
+ *
+ * @param r recommendation controller
+ * @param a first card
+ * @param b second card
+ * @param valeur_a output value for the first card
+ * @param valeur_b distinct output value for the second card
+ * @return 1 on success, 0 on invalid input with both outputs unchanged
  */
 int valeurs_apres_battle(const Recommandations *r, const Carte *a, const Carte *b, size_t *valeur_a,
                          size_t *valeur_b)

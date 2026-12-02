@@ -22,9 +22,16 @@ struct Recommandations {
     Recommandation *liste;
 };
 
-/*
- * Create the recommendation projection using borrowed sessions, distinct chain/state locks
- * and a persistence callback.
+/**
+ * Creates the recommendation projection using borrowed sessions, distinct chain/state locks
+ * and a persistence callback
+ *
+ * @param sessions borrowed session registry
+ * @param verrou_chaine chain lock for validation and persistence
+ * @param verrou_etat distinct shared state lock
+ * @param enregistrer durable persistence callback
+ * @param contexte context passed to the callback
+ * @return new recommendation controller, or NULL on invalid input or allocation failure
  */
 Recommandations *recommandations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
                                        CRYPTO_RWLOCK *verrou_etat,
@@ -44,9 +51,11 @@ Recommandations *recommandations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_
     return r;
 }
 
-/*
- * Free recommendation entries after all workers have stopped. Borrowed sessions and the lock
- * remain owned by the caller.
+/**
+ * Frees recommendation entries after all workers have stopped. Borrowed sessions and the lock
+ * remain owned by the caller
+ *
+ * @param r recommendation controller to free
  */
 void recommandations_detruire(Recommandations *r)
 {
@@ -60,7 +69,13 @@ void recommandations_detruire(Recommandations *r)
     free(r);
 }
 
-/* Compare two validated usernames case-insensitively. */
+/**
+ * Compares two validated usernames case-insensitively
+ *
+ * @param a first validated username
+ * @param b second validated username
+ * @return 1 if the usernames refer to the same account, 0 otherwise
+ */
 static int meme_pseudo(const char *a, const char *b)
 {
     char x[33], y[33];
@@ -69,9 +84,14 @@ static int meme_pseudo(const char *a, const char *b)
     return !strcmp(x, y);
 }
 
-/*
- * Find an active recommendation for an author (case-insensitive) and card ID.
- * The caller must hold the chain or state lock.
+/**
+ * Finds an active recommendation for an author (case-insensitive) and card ID. The caller must
+ * hold the chain or state lock
+ *
+ * @param r recommendation controller
+ * @param auteur author's username
+ * @param id card ID
+ * @return active matching entry, or NULL if absent
  */
 static Recommandation *active(Recommandations *r, const char *auteur, uint64_t id)
 {
@@ -82,7 +102,14 @@ static Recommandation *active(Recommandations *r, const char *auteur, uint64_t i
     return NULL;
 }
 
-/* Encode the block payload independently of storage. */
+/**
+ * Encodes a RECOMMANDER|author|card or REPUDIER|author|card block payload
+ *
+ * @param action typed recommendation action to encode
+ * @param bloc output buffer for the NUL-terminated payload
+ * @param capacite capacity of the buffer in bytes
+ * @return payload byte length excluding the terminator, or 0 on failure
+ */
 size_t recommandations_serialiser(const RecommandationAction *action, char *bloc, size_t capacite)
 {
     int taille;
@@ -103,7 +130,15 @@ size_t recommandations_serialiser(const RecommandationAction *action, char *bloc
     return (size_t)taille;
 }
 
-/* Validate and apply under the write lock. Live actions commit before projection. */
+/**
+ * Validates and applies the action under the write lock. Live actions commit before projection
+ *
+ * @param r recommendation controller
+ * @param action action to validate and apply
+ * @param carte target card
+ * @param enregistrer nonzero to persist a live action, zero during replay
+ * @return RECOMMANDATIONS_OK on success, or a validation, memory or storage error
+ */
 static RecommandationsResultat appliquer(Recommandations *r, RecommandationAction *action,
                                          const Carte *carte, int enregistrer)
 {
@@ -143,7 +178,15 @@ static RecommandationsResultat appliquer(Recommandations *r, RecommandationActio
     return RECOMMANDATIONS_OK;
 }
 
-/* Resolve the authenticated author before validating a live action. */
+/**
+ * Resolves the authenticated author before validating a live action
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte target card, or NULL if missing
+ * @param type requested action type
+ * @return RECOMMANDATIONS_OK on success, or a detailed recommendation error
+ */
 RecommandationsResultat recommandations_traiter(Recommandations *r, Connexion connexion,
                                                  const Carte *carte, RecommandationType type)
 {
@@ -164,7 +207,13 @@ RecommandationsResultat recommandations_traiter(Recommandations *r, Connexion co
     return resultat;
 }
 
-/* Keep the existing status result for callers that only need a broad refusal. */
+/**
+ * Keeps the existing status result for callers that only need a broad refusal
+ *
+ * @param r detailed recommendation result
+ * @return RECOMMANDATIONS_STATUT_INTERDIT for inactive or archived refusals, or the original
+ *     result
+ */
 static RecommandationsResultat statut_commun(RecommandationsResultat r)
 {
     if (r == RECOMMANDATIONS_CARTE_INACTIVE || r == RECOMMANDATIONS_CARTE_ARCHIVEE)
@@ -172,9 +221,14 @@ static RecommandationsResultat statut_commun(RecommandationsResultat r)
     return r;
 }
 
-/*
- * Record a recommendation on an ACTIVE card if the connected author has no active
- * recommendation on it.
+/**
+ * Records a recommendation on an ACTIVE card if the connected author has no active
+ * recommendation on it
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte card to recommend
+ * @return RECOMMANDATIONS_OK on success, or a recommendation error
  */
 RecommandationsResultat recommandations_recommander(Recommandations *r, Connexion connexion,
                                                     const Carte *carte)
@@ -182,9 +236,13 @@ RecommandationsResultat recommandations_recommander(Recommandations *r, Connexio
     return statut_commun(recommandations_traiter(r, connexion, carte, RECOMMANDER));
 }
 
-/*
- * End the connected author's active recommendation. Inactive cards allow repudiation;
- * archived cards do not.
+/**
+ * Ends the connected author's active recommendation on an active or inactive card
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte card to repudiate
+ * @return RECOMMANDATIONS_OK on success, or a repudiation error
  */
 RecommandationsResultat recommandations_repudier(Recommandations *r, Connexion connexion,
                                                  const Carte *carte)
@@ -192,7 +250,14 @@ RecommandationsResultat recommandations_repudier(Recommandations *r, Connexion c
     return statut_commun(recommandations_traiter(r, connexion, carte, REPUDIER));
 }
 
-/* Apply the same projection as live actions, with the recorded author and card ID. */
+/**
+ * Applies the same projection as live actions, with the recorded author and card ID
+ *
+ * @param r recommendation controller
+ * @param bloc verified block payload
+ * @param carte card identified by the action
+ * @return RECOMMANDATIONS_OK on success, or a replay error
+ */
 RecommandationsResultat recommandations_rejouer(Recommandations *r,
     const char *bloc, const Carte *carte)
 {
@@ -230,9 +295,13 @@ RecommandationsResultat recommandations_rejouer(Recommandations *r,
     return resultat;
 }
 
-/*
- * Count distinct active authors for a card without acquiring a lock. The caller must hold
- * the shared state lock.
+/**
+ * Counts distinct active authors for a card without acquiring a lock. The caller must hold the
+ * shared state lock
+ *
+ * @param r recommendation controller
+ * @param id card ID
+ * @return number of distinct active authors for the card
  */
 size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t id)
 {
@@ -252,7 +321,13 @@ size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t i
     return n;
 }
 
-/* Count distinct active authors while holding the shared state lock for reading. */
+/**
+ * Counts distinct active authors while holding the shared state lock for reading
+ *
+ * @param r recommendation controller
+ * @param id card ID
+ * @return number of distinct active authors for the card
+ */
 size_t recommandations_actives(Recommandations *r, uint64_t id)
 {
     size_t n;
@@ -264,7 +339,14 @@ size_t recommandations_actives(Recommandations *r, uint64_t id)
     return n;
 }
 
-/* Enumerate recommendations under the state read lock for GET_CONTEXT. */
+/**
+ * Enumerates recommendations under the state read lock for GET_CONTEXT
+ *
+ * @param r recommendation controller
+ * @param sortie optional output array of recommendation views
+ * @param capacite capacity of the output array
+ * @return total number of recommendation entries
+ */
 size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, size_t capacite)
 {
     const Recommandation *p;
@@ -284,11 +366,18 @@ size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, siz
     return n;
 }
 
-/*
- * Project a battle transfer under the state write lock per docs/architecture.md section 4.2.
- * Each active recommendation on the loser is marked inactive; if the author did not already
- * recommend the winner, a new active entry is inserted for the winner. Record every affected
- * author for the post-battle push sequence.
+/**
+ * Projects a battle transfer under the state write lock per docs/architecture.md section 4.2.
+ * It deactivates each active recommendation on the loser and creates an active entry on the
+ * winner for each author who has yet to recommend it. It collects affected authors for
+ * post-battle notifications
+ *
+ * @param r recommendation controller
+ * @param perdante losing card ID
+ * @param gagnante winning card ID
+ * @param transferts optional output array of affected authors
+ * @param capacite capacity of the output array
+ * @return total number of active recommendations affected on the losing card
  */
 size_t recommandations_transferer_verrouillees(Recommandations *r, uint64_t perdante,
                                                uint64_t gagnante,
@@ -319,7 +408,7 @@ size_t recommandations_transferer_verrouillees(Recommandations *r, uint64_t perd
                 queue = nouvelle;
                 p->active = 0;
             } else {
-                /* OOM fallback: move in place to preserve committed RM-17 values. */
+                /* Move in place if allocation fails to preserve committed RM-17 values */
                 p->carte_id = gagnante;
             }
             transferee = 1;
@@ -337,9 +426,15 @@ size_t recommandations_transferer_verrouillees(Recommandations *r, uint64_t perd
     return n;
 }
 
-/*
- * Restore a historical recommendation from validated state while preserving author case.
- * Reject active duplicates without writing a new block.
+/**
+ * Restores a historical recommendation from validated state while preserving author case.
+ * Reject active duplicates without writing a new block
+ *
+ * @param r recommendation controller
+ * @param auteur recorded author's username
+ * @param id current card ID
+ * @param est_active nonzero if the entry is active
+ * @return RECOMMANDATIONS_OK on success, or a validation, duplicate or memory error
  */
 RecommandationsResultat recommandations_restaurer(Recommandations *r, const char *auteur,
                                                   uint64_t id, int est_active)

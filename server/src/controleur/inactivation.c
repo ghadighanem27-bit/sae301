@@ -13,7 +13,17 @@ struct Inactivations {
     void *contexte;
 };
 
-/* Create the status controller with borrowed dependencies and distinct chain/state locks. */
+/**
+ * Creates the status controller with borrowed dependencies and distinct chain/state locks
+ *
+ * @param sessions borrowed session registry
+ * @param verrou_chaine chain lock for validation and persistence
+ * @param verrou_etat distinct shared state lock
+ * @param legitimations borrowed legitimacy controller
+ * @param enregistrer durable persistence callback
+ * @param contexte context passed to the callback
+ * @return new status controller, or NULL on invalid input or allocation failure
+ */
 Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
                                    CRYPTO_RWLOCK *verrou_etat, Legitimations *legitimations,
                                    CartesEnregistrer enregistrer, void *contexte)
@@ -34,20 +44,37 @@ Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chai
     return i;
 }
 
-/* Release the controller after workers stop, leaving borrowed dependencies intact. */
+/**
+ * Releases the controller after workers stop, leaving borrowed dependencies intact
+ *
+ * @param i status controller to free
+ */
 void inactivations_detruire(Inactivations *i)
 {
     free(i);
 }
 
-/* Return the recorded action name for the requested target status. */
+/**
+ * Returns the recorded action name for the requested target status
+ *
+ * @param statut target card status, either INACTIVE or ACTIVE
+ * @return recorded command name for the target status
+ */
 static const char *nom_action(CarteStatut statut)
 {
     return statut == INACTIVE ? "DESACTIVER_CARTE" : "REACTIVER_CARTE";
 }
 
-/* Check ownership, legitimacy, eligibility and conflicts under the shared state lock.
- * Reactivation requires ownership only; legitimacy is required for deactivation. */
+/**
+ * Checks ownership, legitimacy, eligibility and conflicts under the shared state lock. Both
+ * actions require ownership, and deactivation also requires legitimacy
+ *
+ * @param i status controller
+ * @param auteur authenticated username
+ * @param carte card to check
+ * @param cible requested status
+ * @return INACTIVATIONS_OK if the change is permitted, or a validation error
+ */
 static InactivationsResultat valider(Inactivations *i, const char *auteur, const Carte *carte,
                                      CarteStatut cible)
 {
@@ -74,15 +101,28 @@ static InactivationsResultat valider(Inactivations *i, const char *auteur, const
     return INACTIVATIONS_OK;
 }
 
-/* Project a validated status change under the shared write lock after commit or
- * during verified replay. Recommendations, ownership and the badge are untouched. */
+/**
+ * Projects a validated status change under the shared write lock after commit or during
+ * verified replay. The update affects only card status
+ *
+ * @param carte card to update
+ * @param cible validated target status
+ */
 static void appliquer(Carte *carte, CarteStatut cible)
 {
     carte_appliquer_statut(carte, cible);
 }
 
-/* Authenticate and validate under the chain mutex, persist one status action, then
- * acquire the state write lock briefly to project it. */
+/**
+ * Authenticates and validates under the chain mutex, persists the action, then briefly takes
+ * the state write lock to publish the change
+ *
+ * @param i status controller
+ * @param connexion requester's connection
+ * @param carte card to update
+ * @param cible target status
+ * @return INACTIVATIONS_OK on success, or a status action error
+ */
 static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Carte *carte,
                                      CarteStatut cible)
 {
@@ -112,20 +152,41 @@ fin:
     return resultat;
 }
 
-/* Deactivate an ACTIVE card owned by the connected, legitimate user outside a battle. */
+/**
+ * Deactivates an ACTIVE card owned by the connected, legitimate user outside a battle
+ *
+ * @param i status controller
+ * @param c owner's connection
+ * @param carte card to deactivate
+ * @return INACTIVATIONS_OK on success, or a deactivation error
+ */
 InactivationsResultat inactivations_desactiver(Inactivations *i, Connexion c, Carte *carte)
 {
     return traiter(i, c, carte, INACTIVE);
 }
 
-/* Reactivate an INACTIVE card for its connected owner without requiring legitimacy. */
+/**
+ * Reactivates an INACTIVE card for its connected owner without requiring legitimacy
+ *
+ * @param i status controller
+ * @param c owner's connection
+ * @param carte card to reactivate
+ * @return INACTIVATIONS_OK on success, or a reactivation error
+ */
 InactivationsResultat inactivations_reactiver(Inactivations *i, Connexion c, Carte *carte)
 {
     return traiter(i, c, carte, ACTIVE);
 }
 
-/* Parse a canonical recorded status action and replay its validated effect under
- * the shared write lock. Reject extra fields, non-decimal IDs and overflow. */
+/**
+ * Parses a canonical recorded status action and replays its validated effect under the shared
+ * write lock. Reject extra fields, non-decimal IDs and overflow
+ *
+ * @param i status controller
+ * @param action verified block payload
+ * @param carte card identified by the action
+ * @return INACTIVATIONS_OK on success, or a replay error
+ */
 InactivationsResultat inactivations_rejouer(Inactivations *i, const char *action, Carte *carte)
 {
     char copie[96], canonique[96], *auteur, *id;

@@ -15,9 +15,13 @@ struct Carte {
     char image_url[801], credit_image[401];
 };
 
-/*
- * Decode one UTF-8 scalar and advance the cursor only on success. Reject invalid, truncated
- * and overlong sequences.
+/**
+ * Decodes one UTF-8 scalar and advances the cursor only on success. Reject invalid, truncated
+ * and overlong sequences
+ *
+ * @param position input cursor advanced on success
+ * @param point output Unicode scalar
+ * @return 1 on success, 0 for invalid UTF-8
  */
 static int decoder(const unsigned char **position, uint32_t *point)
 {
@@ -55,16 +59,26 @@ static int decoder(const unsigned char **position, uint32_t *point)
     return 1;
 }
 
-/* Recognize the Unicode spaces used when checking whether a required field contains text. */
+/**
+ * Recognizes the Unicode spaces used when checking whether a required field contains text
+ *
+ * @param c Unicode scalar to check
+ * @return 1 for a recognized whitespace character, 0 otherwise
+ */
 static int espace(uint32_t c)
 {
     return c == 0x20 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 ||
            c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000;
 }
 
-/*
- * Check UTF-8, character count and required content. Reject protocol separators and control
- * characters.
+/**
+ * Checks UTF-8, character count and required content. Reject protocol separators and control
+ * characters
+ *
+ * @param texte NUL-terminated field
+ * @param maximum maximum number of Unicode scalars
+ * @param obligatoire nonzero if the field requires visible text
+ * @return 1 if the field is valid, 0 otherwise
  */
 static int champ_valide(const char *texte, size_t maximum, int obligatoire)
 {
@@ -86,13 +100,24 @@ static int champ_valide(const char *texte, size_t maximum, int obligatoire)
     return !obligatoire || contenu;
 }
 
-/* Check whether a byte is an ASCII hexadecimal digit. */
+/**
+ * Checks whether a byte is an ASCII hexadecimal digit
+ *
+ * @param c byte to check
+ * @return 1 for an ASCII hexadecimal digit, 0 otherwise
+ */
 static int hexadecimal(unsigned char c)
 {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-/* Validate the bounded IPv4 address as four decimal octets in the range 0..255. */
+/**
+ * Validates the bounded IPv4 address as four decimal octets in the range 0..255
+ *
+ * @param p start of the address
+ * @param fin pointer just past the address
+ * @return 1 for a valid IPv4 address, 0 otherwise
+ */
 static int ipv4(const unsigned char *p, const unsigned char *fin)
 {
     unsigned groupes = 0;
@@ -113,7 +138,13 @@ static int ipv4(const unsigned char *p, const unsigned char *fin)
     return groupes == 4;
 }
 
-/* Validate the bounded IPv6 address, including compression and an optional IPv4 suffix. */
+/**
+ * Validates the bounded IPv6 address, including compression and an optional IPv4 suffix
+ *
+ * @param p start of the address
+ * @param fin pointer just past the address
+ * @return 1 for a valid IPv6 address, 0 otherwise
+ */
 static int ipv6(const unsigned char *p, const unsigned char *fin)
 {
     unsigned groupes = 0;
@@ -156,7 +187,13 @@ static int ipv6(const unsigned char *p, const unsigned char *fin)
     return compression ? groupes < 8 : groupes == 8;
 }
 
-/* Match a URL scheme while ignoring ASCII letter case. */
+/**
+ * Matches a URL scheme while ignoring ASCII letter case
+ *
+ * @param url URL to check
+ * @param schema expected scheme prefix including its delimiter
+ * @return 1 if the prefix matches, 0 otherwise
+ */
 static int prefixe_schema(const char *url, const char *schema)
 {
     while (*schema) {
@@ -169,9 +206,12 @@ static int prefixe_schema(const char *url, const char *schema)
     return 1;
 }
 
-/*
- * Validate HTTP(S) URL syntax, including host, port and percent escapes. Preserve Unicode
- * input without DNS lookup or normalization.
+/**
+ * Validates HTTP(S) URL syntax, including host, port and percent escapes. It preserves the
+ * original Unicode input and checks syntax locally
+ *
+ * @param url NUL-terminated URL to check
+ * @return 1 for a valid HTTP or HTTPS URL, 0 otherwise
  */
 static int url_valide(const char *url)
 {
@@ -266,9 +306,11 @@ static int url_valide(const char *url)
     return 1;
 }
 
-/*
- * Validate the descriptive fields under RM-01, including the image URL and credit
- * dependency.
+/**
+ * Validates the descriptive fields under RM-01, including the image URL and credit dependency
+ *
+ * @param c descriptive fields to validate
+ * @return CARTES_OK if the fields are valid, CARTES_INVALIDES otherwise
  */
 CartesResultat cartes_valider(const CarteChamps *c)
 {
@@ -284,9 +326,16 @@ CartesResultat cartes_valider(const CarteChamps *c)
     return CARTES_OK;
 }
 
-/*
- * Build the CREATE_CARTE block payload after validation. Enforce the UTF-8 byte limit
- * without truncating the action.
+/**
+ * Builds the CREATE_CARTE block payload after validation. Enforce the UTF-8 byte limit without
+ * truncating the action
+ *
+ * @param c descriptive fields to encode
+ * @param auteur authenticated author's username
+ * @param id card ID
+ * @param action output buffer for the NUL-terminated action
+ * @param octets output byte length excluding the terminator
+ * @return CARTES_OK on success, CARTES_INVALIDES on invalid input or an oversized action
  */
 CartesResultat cartes_serialiser(const CarteChamps *c, const char *auteur, uint64_t id,
                                  char action[CARTES_ACTION_MAX + 1], size_t *octets)
@@ -308,7 +357,14 @@ CartesResultat cartes_serialiser(const CarteChamps *c, const char *auteur, uint6
     return CARTES_OK;
 }
 
-/* Build the same initial card projection for creation and replay. */
+/**
+ * Builds the same initial card projection for creation and replay
+ *
+ * @param id assigned card ID
+ * @param auteur creator's username
+ * @param c validated descriptive fields
+ * @return allocated card, or NULL on allocation failure
+ */
 static Carte *nouvelle_carte(uint64_t id, const char *auteur, const CarteChamps *c)
 {
     Carte *carte = malloc(sizeof *carte);
@@ -329,7 +385,17 @@ static Carte *nouvelle_carte(uint64_t id, const char *auteur, const CarteChamps 
     return carte;
 }
 
-/* Persist a creation before publishing its card or consuming its identifier. */
+/**
+ * Persists a creation before publishing its card or consuming its identifier
+ *
+ * @param compteur card ID counter and optional locks
+ * @param auteur authenticated author's username
+ * @param c descriptive fields for the new card
+ * @param enregistrer durable persistence callback
+ * @param contexte context passed to the callback
+ * @param sortie output pointer for the new card
+ * @return CARTES_OK on success, or a card creation error
+ */
 CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const CarteChamps *c,
                             CartesEnregistrer enregistrer, void *contexte, Carte **sortie)
 {
@@ -385,7 +451,14 @@ fin:
     return resultat;
 }
 
-/* Split a mutable copy, preserving empty fields. */
+/**
+ * Splits a mutable copy, preserving empty fields
+ *
+ * @param p mutable input split in place
+ * @param champs output pointers into the input buffer
+ * @param nombre exact number of expected fields
+ * @return 1 if the field count matches, 0 otherwise
+ */
 static int separer_champs(char *p, char **champs, size_t nombre)
 {
     size_t i;
@@ -402,9 +475,18 @@ static int separer_champs(char *p, char **champs, size_t nombre)
     return 0;
 }
 
-/*
- * Parse the exact CREATE_CARD command with all six fields, including empty optional fields,
- * then delegate to card creation.
+/**
+ * Parses the exact CREATE_CARD command with all six fields, including empty optional fields,
+ * then delegates to card creation
+ *
+ * @param compteur card ID counter and optional locks
+ * @param auteur authenticated author's username
+ * @param commande command bytes without line framing
+ * @param taille command length in bytes
+ * @param enregistrer durable persistence callback
+ * @param contexte context passed to the callback
+ * @param sortie output pointer for the new card
+ * @return CARTES_OK on success, or a command or creation error
  */
 CartesResultat cartes_traiter_creation(CartesCompteur *compteur, const char *auteur,
                                        const char *commande, size_t taille,
@@ -434,7 +516,14 @@ CartesResultat cartes_traiter_creation(CartesCompteur *compteur, const char *aut
         enregistrer, contexte, sortie);
 }
 
-/* Replay a canonical creation with its recorded identifier. */
+/**
+ * Replays a canonical creation with its recorded identifier
+ *
+ * @param compteur card ID counter and optional locks
+ * @param bloc verified block payload
+ * @param sortie output pointer for the restored card
+ * @return CARTES_OK on success, or a replay error
+ */
 CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *bloc, Carte **sortie)
 {
     char copie[CARTES_ACTION_MAX + 1], canonique[CARTES_ACTION_MAX + 1], *champs[8];
@@ -482,9 +571,12 @@ fin:
     return resultat;
 }
 
-/*
- * Return a view whose strings belong to the card. Keep the card alive and hold the state
- * lock while using the view.
+/**
+ * Returns a view whose strings belong to the card. Keep the card alive and hold the state lock
+ * while using the view
+ *
+ * @param c card to read
+ * @return card view with borrowed strings, or an empty view if the card is NULL
  */
 CarteVue carte_lire(const Carte *c)
 {
@@ -505,15 +597,23 @@ CarteVue carte_lire(const Carte *c)
     return v;
 }
 
-/* Release the card once no controller or borrowed view still references it. */
+/**
+ * Releases the card once no controller or borrowed view still references it
+ *
+ * @param c card to free
+ */
 void carte_detruire(Carte *c)
 {
     free(c);
 }
 
-/*
- * Project a previously validated ownership change under the shared write lock. Reject
- * changes while the card is reserved for a battle.
+/**
+ * Projects a previously validated ownership change under the shared write lock. Reject changes
+ * while the card is reserved for a battle
+ *
+ * @param c card to update
+ * @param proprietaire new owner's validated username
+ * @return 1 on success, 0 if the update is rejected
  */
 int carte_appliquer_proprietaire(Carte *c, const char *proprietaire)
 {
@@ -523,7 +623,12 @@ int carte_appliquer_proprietaire(Carte *c, const char *proprietaire)
     return 1;
 }
 
-/* Return the protocol name of a known status, or NULL for an invalid value. */
+/**
+ * Returns the protocol name of a known status, or NULL for an invalid value
+ *
+ * @param s card status
+ * @return protocol status name, or NULL for an unknown status
+ */
 const char *carte_nom_statut(CarteStatut s)
 {
     switch (s) {
@@ -538,9 +643,13 @@ const char *carte_nom_statut(CarteStatut s)
     }
 }
 
-/*
- * Project a validated status change under the shared write lock. Preserve final archival and
- * battle reservations; clear the badge on archival.
+/**
+ * Applies a validated status change under the shared write lock. Preserve final archival and
+ * battle reservations, and clear the badge on archival
+ *
+ * @param c card to update
+ * @param s new status
+ * @return 1 on success, 0 if the transition is rejected
  */
 int carte_appliquer_statut(Carte *c, CarteStatut s)
 {
@@ -554,9 +663,12 @@ int carte_appliquer_statut(Carte *c, CarteStatut s)
     return 1;
 }
 
-/*
- * Update the battle reservation under the shared write lock after a validated opening or
- * result.
+/**
+ * Updates the battle reservation under the shared write lock after a validated opening or
+ * result
+ *
+ * @param c card to update
+ * @param reservee nonzero to reserve the card, zero to release it
  */
 void carte_reserver_battle(Carte *c, int reservee)
 {
@@ -564,15 +676,24 @@ void carte_reserver_battle(Carte *c, int reservee)
         c->en_battle = !!reservee;
 }
 
-/* Read the battle reservation while the caller holds the shared state lock. */
+/**
+ * Reads the battle reservation while the caller holds the shared state lock
+ *
+ * @param c card to check
+ * @return 1 if the card is reserved, 0 otherwise
+ */
 int carte_en_battle(const Carte *c)
 {
     return c && c->en_battle;
 }
 
-/*
- * Project the verification badge under the shared write lock. Archived cards cannot receive
- * or update a badge.
+/**
+ * Projects the verification badge under the shared write lock. Archived cards cannot receive
+ * or update a badge
+ *
+ * @param c card to update
+ * @param verifiee nonzero to set the badge, zero to clear it
+ * @return 1 on success, 0 if the card is missing or archived
  */
 int carte_appliquer_verification(Carte *c, int verifiee)
 {
@@ -582,9 +703,13 @@ int carte_appliquer_verification(Carte *c, int verifiee)
     return 1;
 }
 
-/*
- * Return whether a status permits the requested action. Ownership and other business
- * conditions are checked by the relevant controller.
+/**
+ * Returns whether a status permits the requested action. Ownership and other business
+ * conditions are checked by the relevant controller
+ *
+ * @param s current card status
+ * @param a proposed action
+ * @return 1 if the status permits the action, 0 otherwise
  */
 int carte_action_autorisee(CarteStatut s, CarteAction a)
 {
@@ -597,10 +722,13 @@ int carte_action_autorisee(CarteStatut s, CarteAction a)
     return 0;
 }
 
-/*
- * Normalize a validated city or country name: trim leading/trailing ASCII and Unicode
- * spaces, collapse runs of spaces to a single ASCII space, and lowercase ASCII letters
- * while preserving accents and other UTF-8 sequences.
+/**
+ * Normalizes a validated city or country name for RM-14 and RM-19. Trim ASCII and Unicode
+ * whitespace, collapse internal whitespace to one ASCII space, and lowercase ASCII letters
+ * while preserving other UTF-8 sequences
+ *
+ * @param entree validated city or country name
+ * @param sortie output buffer for normalized text (241 chars)
  */
 void carte_normaliser_texte(const char *entree, char sortie[241])
 {

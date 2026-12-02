@@ -19,7 +19,12 @@ struct Legitimations {
     Entree *debut, *fin;
 };
 
-/* Return the recorded action name for a known type, or NULL for an invalid type. */
+/**
+ * Returns the recorded action name for a known type, or NULL for an invalid type
+ *
+ * @param t legitimation action type
+ * @return recorded action name, or NULL for an unknown type
+ */
 static const char *nom_type(LegitimationType t)
 {
     switch (t) {
@@ -34,7 +39,13 @@ static const char *nom_type(LegitimationType t)
     }
 }
 
-/* Compare validated usernames using their canonical account keys. */
+/**
+ * Compares validated usernames using their canonical account keys
+ *
+ * @param a first validated username
+ * @param b second validated username
+ * @return 1 if the usernames refer to the same account, 0 otherwise
+ */
 static int meme_pseudo(const char *a, const char *b)
 {
     char x[33], y[33];
@@ -43,9 +54,12 @@ static int meme_pseudo(const char *a, const char *b)
     return !strcmp(x, y);
 }
 
-/*
- * Compare both city and country in normalized form; identical city names in different
- * countries remain distinct.
+/**
+ * Compares the normalized city and country of two cards
+ *
+ * @param a first card view
+ * @param b second card view
+ * @return 1 if the normalized city and country match, 0 otherwise
  */
 static int meme_ville(CarteVue a, CarteVue b)
 {
@@ -59,9 +73,16 @@ static int meme_ville(CarteVue a, CarteVue b)
     return !strcmp(x, y);
 }
 
-/*
- * Create the action history using borrowed sessions, distinct chain/state locks and a
- * persistence callback.
+/**
+ * Creates the action history using borrowed sessions, distinct chain/state locks and a
+ * persistence callback
+ *
+ * @param s borrowed session registry
+ * @param verrou_chaine chain lock for validation and persistence
+ * @param verrou_etat distinct shared state lock
+ * @param enregistrer callback that commits the block and returns its hash
+ * @param contexte context passed to the callback
+ * @return new legitimation controller, or NULL on invalid input or allocation failure
  */
 Legitimations *legitimations_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine,
                                    CRYPTO_RWLOCK *verrou_etat,
@@ -81,9 +102,11 @@ Legitimations *legitimations_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine,
     return l;
 }
 
-/*
- * Free the action history after all workers have stopped. Borrowed cards, sessions and the
- * lock are not destroyed.
+/**
+ * Frees the action history after all workers have stopped. The caller owns the borrowed cards,
+ * sessions and locks
+ *
+ * @param l legitimation controller to free
  */
 void legitimations_detruire(Legitimations *l)
 {
@@ -97,9 +120,14 @@ void legitimations_detruire(Legitimations *l)
     free(l);
 }
 
-/*
- * Check whether the user has a recorded legitimation for this exact card without acquiring a
- * lock. The caller holds the shared state lock; archival does not erase this history.
+/**
+ * Checks whether the user has legitimized this card, including after archival. The caller
+ * holds the shared state lock
+ *
+ * @param l legitimation controller
+ * @param pseudo username to look up
+ * @param carte card ID
+ * @return 1 if the user has legitimized the card, 0 otherwise
  */
 int legitimations_est_legitime_verrouillees(const Legitimations *l, const char *pseudo,
                                             uint64_t carte)
@@ -114,7 +142,14 @@ int legitimations_est_legitime_verrouillees(const Legitimations *l, const char *
     return 0;
 }
 
-/* Check the user's recorded legitimation for a card under the shared read lock. */
+/**
+ * Checks the user's recorded legitimation for a card under the shared read lock
+ *
+ * @param l legitimation controller
+ * @param pseudo username to look up
+ * @param carte card ID
+ * @return 1 if the user has legitimized the card, 0 otherwise
+ */
 int legitimations_est_legitime(Legitimations *l, const char *pseudo, uint64_t carte)
 {
     int resultat;
@@ -126,9 +161,15 @@ int legitimations_est_legitime(Legitimations *l, const char *pseudo, uint64_t ca
     return resultat;
 }
 
-/*
- * Check authorization, card eligibility and conflicts in RM-29 order under the shared state
- * lock. Enforce the city restriction and prevent ownership changes during battles.
+/**
+ * Checks authorization, card eligibility and conflicts in RM-29 order under the shared state
+ * lock. Enforce the city restriction and prevent ownership changes during battles
+ *
+ * @param l legitimation controller
+ * @param t requested action type
+ * @param auteur authenticated username
+ * @param carte card to check
+ * @return LEGITIMATIONS_OK if the action is permitted, or a validation error
  */
 static LegitimationsResultat valider(Legitimations *l, LegitimationType t, const char *auteur,
                                      Carte *carte)
@@ -166,9 +207,12 @@ static LegitimationsResultat valider(Legitimations *l, LegitimationType t, const
     return LEGITIMATIONS_OK;
 }
 
-/*
- * Project a validated and committed action, then append it to chronological history under
- * the shared write lock. Validation and allocation must have completed before commit.
+/**
+ * Projects a validated and committed action, then appends it to chronological history under
+ * the shared write lock. Validation and allocation must have completed before commit
+ *
+ * @param l legitimation controller
+ * @param p allocated and committed history entry
  */
 static void appliquer(Legitimations *l, Entree *p)
 {
@@ -184,9 +228,16 @@ static void appliquer(Legitimations *l, Entree *p)
     l->fin = p;
 }
 
-/*
- * Authenticate, validate and persist one action under the chain mutex, then acquire the
- * state write lock briefly to project it. Return the committed block hash when requested.
+/**
+ * Authenticates, validates and persists one action under the chain mutex, then briefly takes
+ * the state write lock to publish it. It copies the committed block hash when requested
+ *
+ * @param l legitimation controller
+ * @param connexion requester's connection
+ * @param carte card to update
+ * @param t requested action type
+ * @param sceau optional output buffer for the block hash (65 chars)
+ * @return LEGITIMATIONS_OK on success, or an action error
  */
 static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Carte *carte,
                                      LegitimationType t, char *sceau)
@@ -231,27 +282,43 @@ fin:
     return resultat;
 }
 
-/*
- * Record a legitimation for the connected user on an eligible card, subject to the
- * single-city restriction.
+/**
+ * Records a legitimation for the connected user on an eligible card, subject to the
+ * single-city restriction
+ *
+ * @param l legitimation controller
+ * @param c requester's connection
+ * @param carte card to legitimize
+ * @return LEGITIMATIONS_OK on success, or a legitimation error
  */
 LegitimationsResultat legitimations_legitimer(Legitimations *l, Connexion c, Carte *carte)
 {
     return traiter(l, c, carte, LEGITIMATION, NULL);
 }
 
-/*
- * Transfer ownership to a legitimate connected claimant when the card is ACTIVE and outside
- * a battle.
+/**
+ * Transfers ownership to a legitimate connected claimant when the card is ACTIVE and outside a
+ * battle
+ *
+ * @param l legitimation controller
+ * @param c claimant's connection
+ * @param carte card to claim
+ * @return LEGITIMATIONS_OK on success, or a claim error
  */
 LegitimationsResultat legitimations_revendiquer(Legitimations *l, Connexion c, Carte *carte)
 {
     return traiter(l, c, carte, REVENDICATION, NULL);
 }
 
-/*
- * Authenticate an eligible card for a legitimate connected user and return the committed
- * block hash as its seal.
+/**
+ * Authenticates an eligible card for a legitimate connected user and returns the committed
+ * block hash as its seal
+ *
+ * @param l legitimation controller
+ * @param c requester's connection
+ * @param carte card to authenticate
+ * @param sceau required output buffer for the seal (65 chars), empty on refusal
+ * @return LEGITIMATIONS_OK on success, or an authentication error
  */
 LegitimationsResultat legitimations_authentifier(Legitimations *l, Connexion c, Carte *carte,
                                                  char sceau[65])
@@ -261,9 +328,14 @@ LegitimationsResultat legitimations_authentifier(Legitimations *l, Connexion c, 
     return traiter(l, c, carte, AUTHENTIFICATION, sceau);
 }
 
-/*
- * Copy a zero-based chronological history entry under the shared read lock without exposing
- * internal pointers.
+/**
+ * Copies a zero-based chronological history entry under the shared read lock without exposing
+ * internal pointers
+ *
+ * @param l legitimation controller
+ * @param index zero-based history index
+ * @param sortie output copy of the history entry
+ * @return 1 if the entry was copied, 0 otherwise
  */
 int legitimations_lire(Legitimations *l, size_t index, LegitimationVue *sortie)
 {
@@ -279,7 +351,12 @@ int legitimations_lire(Legitimations *l, size_t index, LegitimationVue *sortie)
     return p != NULL;
 }
 
-/* Check that a recorded block hash contains exactly 64 lowercase hexadecimal characters. */
+/**
+ * Checks that a recorded block hash contains exactly 64 lowercase hexadecimal characters
+ *
+ * @param hash NUL-terminated block hash to check
+ * @return 1 for a valid lowercase hexadecimal hash, 0 otherwise
+ */
 static int hash_valide(const char *hash)
 {
     size_t i;
@@ -291,10 +368,16 @@ static int hash_valide(const char *hash)
     return 1;
 }
 
-/*
- * Parse a canonical recorded action and project it using the verified block hash in global
+/**
+ * Parses a canonical recorded action and projects it using the verified block hash in global
  * chain order. Replay acquires the shared write lock and performs no persistence or session
- * lookup.
+ * lookup
+ *
+ * @param l legitimation controller
+ * @param action verified block payload
+ * @param hash NUL-terminated hash of the verified block
+ * @param carte card identified by the action
+ * @return LEGITIMATIONS_OK on success, or a replay error
  */
 LegitimationsResultat legitimations_rejouer(Legitimations *l, const char *action, const char *hash,
                                             Carte *carte)

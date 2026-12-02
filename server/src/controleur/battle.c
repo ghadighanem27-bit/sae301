@@ -62,14 +62,25 @@ typedef struct {
     BattleNotification *fin;
 } FileNotifications;
 
-/* Read server time in UTC seconds from the injected clock or the system clock. */
+/**
+ * Reads server time in UTC seconds from the injected clock or the system clock
+ *
+ * @param b battle controller
+ * @return current UTC time in seconds
+ */
 static int64_t maintenant(Battles *b)
 {
     return b->services.maintenant ? b->services.maintenant(b->services.contexte)
                                   : (int64_t)time(NULL);
 }
 
-/* Find a battle by ID while the caller holds the shared state lock. */
+/**
+ * Finds a battle by ID while the caller holds the shared state lock
+ *
+ * @param b battle controller
+ * @param id battle ID
+ * @return matching battle, or NULL if the ID is unknown
+ */
 static Battle *chercher(Battles *b, uint64_t id)
 {
     Battle *p;
@@ -79,7 +90,13 @@ static Battle *chercher(Battles *b, uint64_t id)
     return NULL;
 }
 
-/* Compare validated usernames using their canonical account keys. */
+/**
+ * Compares validated usernames using their canonical account keys
+ *
+ * @param a first validated username
+ * @param b second validated username
+ * @return 1 if the usernames refer to the same account, 0 otherwise
+ */
 static int meme_pseudo(const char *a, const char *b)
 {
     char x[33], y[33];
@@ -88,9 +105,14 @@ static int meme_pseudo(const char *a, const char *b)
     return !strcmp(x, y);
 }
 
-/*
- * Check existence, authorization, eligibility and conflicts in RM-29 order.
- * The caller holds the chain mutex.
+/**
+ * Checks existence, authorization, eligibility and conflicts in RM-29 order. The caller holds
+ * the chain mutex
+ *
+ * @param auteur authenticated username
+ * @param a first card
+ * @param b second card
+ * @return BATTLES_OK if the battle can open, or the first validation error
  */
 static BattlesResultat valider_lancement(const char *auteur, Carte *a, Carte *b)
 {
@@ -113,9 +135,11 @@ static BattlesResultat valider_lancement(const char *auteur, Carte *a, Carte *b)
     return BATTLES_OK;
 }
 
-/*
- * Recompute the number of previous ties by following the recorded predecessor chain. Do not
- * keep a separate mutable counter.
+/**
+ * Counts previous ties by following the recorded predecessor chain
+ *
+ * @param p battle whose predecessors are counted
+ * @return number of previous ties
  */
 static size_t egalites(const Battle *p)
 {
@@ -126,9 +150,13 @@ static size_t egalites(const Battle *p)
     return n;
 }
 
-/*
- * Persist exactly one block through the adapter. Success means the block is durably
- * committed before the projection changes.
+/**
+ * Persists exactly one block through the adapter. Success means the block is durably committed
+ * before the projection changes
+ *
+ * @param b battle controller
+ * @param bloc NUL-terminated block payload
+ * @return 1 after durable commit, 0 on failure
  */
 static int enregistrer(Battles *b, const char *bloc)
 {
@@ -136,9 +164,12 @@ static int enregistrer(Battles *b, const char *bloc)
            b->services.enregistrer(b->services.contexte, bloc, strlen(bloc)) == 1;
 }
 
-/*
- * Publish a committed battle, connect its predecessor and reserve both cards under the
- * shared write lock.
+/**
+ * Publishes a committed battle, links its predecessor and reserves both cards under the shared
+ * write lock
+ *
+ * @param b battle controller
+ * @param p committed battle to publish
  */
 static void ouvrir(Battles *b, Battle *p)
 {
@@ -151,7 +182,12 @@ static void ouvrir(Battles *b, Battle *p)
     b->prochain_id = p->vue.id == UINT64_MAX ? 0 : p->vue.id + 1;
 }
 
-/* Fill a public BattleVue from an internal Battle node. */
+/**
+ * Fills a public BattleVue from an internal Battle node
+ *
+ * @param p source battle
+ * @param vue output view
+ */
 static void remplir_vue(const Battle *p, BattleVue *vue)
 {
     *vue = p->vue;
@@ -159,10 +195,18 @@ static void remplir_vue(const Battle *p, BattleVue *vue)
     vue->egalites = egalites(p);
 }
 
-/*
- * Project a committed result under the state write lock, transferring recommendations and
+/**
+ * Projects a committed result under the state write lock, transferring recommendations and
  * archiving the loser when needed. A tie keeps both cards reserved until its relaunch is
- * committed.
+ * committed
+ *
+ * @param b battle controller
+ * @param p battle being resolved
+ * @param fin recorded outcome
+ * @param gagnante winning card ID, or zero when there is no winner
+ * @param transferts optional output array for affected recommendations
+ * @param capacite capacity of the output array
+ * @return total number of recommendations affected
  */
 static size_t appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t gagnante,
                                  RecommandationTransfert *transferts, size_t capacite)
@@ -184,9 +228,16 @@ static size_t appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t 
     return nb_transferts;
 }
 
-/*
- * Create the battle projection with borrowed sessions, recommendations and distinct
- * chain/state locks. Set defaults without starting the timer.
+/**
+ * Creates the battle projection with borrowed sessions, recommendations and distinct chain and
+ * state locks. It sets defaults and leaves timer startup to battles_demarrer_timer
+ *
+ * @param s borrowed session registry
+ * @param verrou_chaine chain lock for validation and persistence
+ * @param verrou_etat distinct shared state lock
+ * @param r borrowed recommendation controller
+ * @param services clock, persistence and notification callbacks
+ * @return new battle controller, or NULL on invalid input or allocation failure
  */
 Battles *battles_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
                        Recommandations *r, BattlesServices services)
@@ -209,9 +260,14 @@ Battles *battles_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *
     return b;
 }
 
-/*
- * Update parameters for future openings without changing existing recorded deadlines or tie
- * limits.
+/**
+ * Updates parameters for future openings without changing existing recorded deadlines or tie
+ * limits
+ *
+ * @param b battle controller
+ * @param duree duration of new battles in seconds
+ * @param limite tie limit for new battles
+ * @return 1 on success, 0 if the controller is missing or the duration is zero
  */
 int battles_parametrer(Battles *b, unsigned duree, unsigned limite)
 {
@@ -226,7 +282,13 @@ int battles_parametrer(Battles *b, unsigned duree, unsigned limite)
     return 1;
 }
 
-/* Configure the RM-26 database retry interval in seconds. */
+/**
+ * Configures the RM-26 database retry interval in seconds
+ *
+ * @param b battle controller
+ * @param delai_retry_bdd retry delay in seconds
+ * @return 1 on success, 0 if the controller is missing or the delay is zero
+ */
 int battles_parametrer_retry(Battles *b, unsigned delai_retry_bdd)
 {
     if (!b || !delai_retry_bdd)
@@ -239,9 +301,15 @@ int battles_parametrer_retry(Battles *b, unsigned delai_retry_bdd)
     return 1;
 }
 
-/*
- * Allocate an unpublished battle with a fresh server deadline. Relaunches inherit the
- * original tie limit and creator, but start with no votes.
+/**
+ * Allocates an unpublished battle with a fresh server deadline. Relaunches inherit the
+ * original tie limit and creator, but start with no votes
+ *
+ * @param b battle controller
+ * @param a first card
+ * @param c second card
+ * @param precedente preceding tied battle, or NULL for a new series
+ * @return unpublished battle, or NULL if its ID, deadline or allocation fails
  */
 static Battle *nouvelle(Battles *b, Carte *a, Carte *c, Battle *precedente)
 {
@@ -266,7 +334,13 @@ static Battle *nouvelle(Battles *b, Carte *a, Carte *c, Battle *precedente)
     return p;
 }
 
-/* Copy the opponent owner's username for a deferred post-unlock notification. */
+/**
+ * Copies the opponent owner's username for a deferred notification sent after the locks are
+ * released
+ *
+ * @param p newly opened battle
+ * @param proprietaire output buffer for the owner's username (33 chars)
+ */
 static void preparer_notification(Battle *p, char proprietaire[33])
 {
     const char *autre = meme_pseudo(p->createur, carte_lire(p->a).proprietaire)
@@ -275,7 +349,12 @@ static void preparer_notification(Battle *p, char proprietaire[33])
     strcpy(proprietaire, autre);
 }
 
-/* Append a deferred notification to preserve chronological dispatch order. */
+/**
+ * Appends a deferred notification to preserve chronological dispatch order
+ *
+ * @param file notification queue
+ * @param n notification to append
+ */
 static void enfiler_notification(FileNotifications *file, BattleNotification *n)
 {
     if (file->fin)
@@ -285,7 +364,12 @@ static void enfiler_notification(FileNotifications *file, BattleNotification *n)
     file->fin = n;
 }
 
-/* Dispatch and free deferred notifications after all locks have been released. */
+/**
+ * Dispatches and frees deferred notifications after all locks have been released
+ *
+ * @param b battle controller
+ * @param file queue of pending notifications
+ */
 static void diffuser_notifications(Battles *b, FileNotifications *file)
 {
     BattleNotification *liste = file->debut;
@@ -304,9 +388,17 @@ static void diffuser_notifications(Battles *b, FileNotifications *file)
     }
 }
 
-/*
- * Authenticate the requester, validate both cards and commit LANCER_BATTLE under the chain
- * mutex. Acquire the state write lock briefly to publish, then notify outside all locks.
+/**
+ * Authenticates the requester, validates both cards and commits LANCER_BATTLE under the chain
+ * mutex. It briefly takes the state write lock to publish the battle and notifies the owner
+ * after releasing all locks
+ *
+ * @param b battle controller
+ * @param connexion requester's connection
+ * @param a first card, or NULL if missing
+ * @param c second card, or NULL if missing
+ * @param id required output for the new battle ID, set to zero on refusal
+ * @return BATTLES_OK on success, or a detailed battle error
  */
 BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a, Carte *c,
                                       uint64_t *id)
@@ -354,7 +446,17 @@ fin:
     return r;
 }
 
-/* Keep the original result groups for callers that only need a broad refusal. */
+/**
+ * Opens a battle using the legacy refusal groups. Use battles_lancer_detail for exact RM-31
+ * errors
+ *
+ * @param b battle controller
+ * @param connexion requester's connection
+ * @param a first card
+ * @param c second card
+ * @param id required output for the new battle ID, set to zero on refusal
+ * @return BATTLES_OK on success, or a battle error that groups several refusal causes
+ */
 BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte *c, uint64_t *id)
 {
     BattlesResultat r = battles_lancer_detail(b, connexion, a, c, id);
@@ -370,9 +472,13 @@ BattlesResultat battles_lancer(Battles *b, Connexion connexion, Carte *a, Carte 
     }
 }
 
-/*
- * Check whether an author has already voted in this battle, ignoring username case. The
- * caller holds the shared state lock.
+/**
+ * Checks whether an author has already voted in this battle, ignoring username case. The
+ * caller holds the shared state lock
+ *
+ * @param p battle to search
+ * @param auteur voter's username
+ * @return 1 if the user has voted, 0 otherwise
  */
 static int vote_existe(Battle *p, const char *auteur)
 {
@@ -383,7 +489,12 @@ static int vote_existe(Battle *p, const char *auteur)
     return 0;
 }
 
-/* Attach an already allocated vote and update its card tally under the shared write lock. */
+/**
+ * Attaches an already allocated vote and updates its card tally under the shared write lock
+ *
+ * @param p battle receiving the vote
+ * @param v allocated vote to attach
+ */
 static void ajouter_vote(Battle *p, Vote *v)
 {
     v->suivant = p->votes;
@@ -394,9 +505,15 @@ static void ajouter_vote(Battle *p, Vote *v)
         ++p->vue.votes_b;
 }
 
-/*
- * Accept one immutable vote from a connected non-owner before the server deadline. Persist
- * the vote before updating the tally under the shared write lock.
+/**
+ * Accepts one immutable vote from a connected non-owner before the server deadline. It
+ * persists the vote before updating the tally under the shared write lock
+ *
+ * @param b battle controller
+ * @param connexion voter's connection
+ * @param id battle ID
+ * @param carte ID of the card receiving the vote
+ * @return BATTLES_OK on success, or a detailed vote error
  */
 BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t id, uint64_t carte)
 {
@@ -459,7 +576,16 @@ fin:
     return r;
 }
 
-/* Keep the original result groups for callers that only need a broad refusal. */
+/**
+ * Casts a vote using the legacy refusal groups. Use battles_voter_detail for exact RM-31
+ * errors
+ *
+ * @param b battle controller
+ * @param connexion voter's connection
+ * @param id battle ID
+ * @param carte ID of the card receiving the vote
+ * @return BATTLES_OK on success, or a vote error that groups several refusal causes
+ */
 BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint64_t carte)
 {
     BattlesResultat r = battles_voter_detail(b, connexion, id, carte);
@@ -472,9 +598,14 @@ BattlesResultat battles_voter(Battles *b, Connexion connexion, uint64_t id, uint
     return r;
 }
 
-/*
- * Commit and publish a fresh battle after a tie, inheriting its predecessor link but no
- * votes. Defer notification until after the chain mutex is released.
+/**
+ * Commits and publishes a fresh battle after a tie, inheriting its predecessor link but no
+ * votes. Defer notification until after the chain mutex is released
+ *
+ * @param b battle controller
+ * @param p tied battle to relaunch
+ * @param notifs queue for deferred notifications
+ * @return BATTLES_OK on success, or a memory or storage error
  */
 static BattlesResultat relancer(Battles *b, Battle *p, FileNotifications *notifs)
 {
@@ -507,9 +638,14 @@ static BattlesResultat relancer(Battles *b, Battle *p, FileNotifications *notifs
     return BATTLES_OK;
 }
 
-/*
- * Choose the first applicable RM-16 outcome and commit one result block before applying it.
- * Record any random winner and open a new battle only for a tie.
+/**
+ * Chooses the first applicable RM-16 outcome and commits one result block before applying it.
+ * It records any random winner and opens a new battle only after a tie
+ *
+ * @param b battle controller
+ * @param p expired battle
+ * @param notifs queue for deferred notifications
+ * @return BATTLES_OK on success, or an error from resolving or relaunching the battle
  */
 static BattlesResultat terminer(Battles *b, Battle *p, FileNotifications *notifs)
 {
@@ -579,10 +715,13 @@ static BattlesResultat terminer(Battles *b, Battle *p, FileNotifications *notifs
     return fin == BATTLE_EGALITE ? relancer(b, p, notifs) : BATTLES_OK;
 }
 
-/*
- * Recheck deadlines under the chain mutex and retry pending tie relaunches. Respect the
+/**
+ * Rechecks deadlines under the chain mutex and retries pending tie relaunches. Respect the
  * RM-26 database retry interval after a storage failure, and dispatch notifications after
- * releasing all locks.
+ * releasing all locks
+ *
+ * @param b battle controller
+ * @return BATTLES_OK when processing succeeds, or a battle error
  */
 BattlesResultat battles_expirer(Battles *b)
 {
@@ -619,9 +758,14 @@ BattlesResultat battles_expirer(Battles *b)
     return r;
 }
 
-/*
- * Copy a battle view under the state read lock and derive its tie count from the
- * predecessor chain.
+/**
+ * Copies a battle view under the state read lock and derives its tie count from the
+ * predecessor chain
+ *
+ * @param b battle controller
+ * @param id battle ID
+ * @param vue output view
+ * @return 1 if the view was copied, 0 otherwise
  */
 int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
 {
@@ -636,7 +780,14 @@ int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
     return p != NULL;
 }
 
-/* Enumerate all battles under the state read lock for GET_CONTEXT. */
+/**
+ * Enumerates all battles under the state read lock for GET_CONTEXT
+ *
+ * @param b battle controller
+ * @param sortie optional output array of battle views
+ * @param capacite capacity of the output array
+ * @return total number of battles
+ */
 size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
 {
     const Battle *p;
@@ -653,7 +804,15 @@ size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
     return n;
 }
 
-/* Enumerate all votes cast by pseudo (case-insensitive) under the state read lock. */
+/**
+ * Lists a user's votes under the state read lock and matches the username case-insensitively
+ *
+ * @param b battle controller
+ * @param pseudo voter's username
+ * @param sortie optional output array of votes
+ * @param capacite capacity of the output array
+ * @return total number of votes cast by the user
+ */
 size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sortie, size_t capacite)
 {
     const Battle *p;
@@ -677,7 +836,14 @@ size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sorti
     return n;
 }
 
-/* Parse an unsigned decimal integer, rejecting empty input, leading zeros, signs, non-digits and overflow. */
+/**
+ * Parses an unsigned decimal integer, rejecting empty input, leading zeros, signs, non-digits
+ * and overflow
+ *
+ * @param s NUL-terminated decimal input
+ * @param n output integer
+ * @return 1 on success, 0 on invalid input or overflow
+ */
 static int entier(const char *s, uint64_t *n)
 {
     uint64_t v = 0;
@@ -693,9 +859,16 @@ static int entier(const char *s, uint64_t *n)
     return 1;
 }
 
-/*
- * Validate and project one parsed battle block in chronological order under the shared write
- * lock. Restore recorded outcomes without persistence, notifications or fresh randomness.
+/**
+ * Validates and projects one parsed battle block in chronological order under the shared write
+ * lock. Restore recorded outcomes without persistence, notifications or fresh randomness
+ *
+ * @param b battle controller
+ * @param c parsed block fields
+ * @param n number of fields
+ * @param a first card for a battle opening
+ * @param d second card for a battle opening
+ * @return BATTLES_OK on success, or an invalid input or memory error
  */
 static BattlesResultat rejouer(Battles *b, char **c, size_t n, Carte *a, Carte *d)
 {
@@ -802,9 +975,15 @@ static BattlesResultat rejouer(Battles *b, char **c, size_t n, Carte *a, Carte *
     return BATTLES_INVALIDES;
 }
 
-/*
- * Split a recorded battle action while preserving empty fields, then replay it under the
- * shared write lock. Use only after blockchain verification and before serving clients.
+/**
+ * Splits a recorded battle action while preserving empty fields, then replays it under the
+ * shared write lock. Use only after blockchain verification and before serving clients
+ *
+ * @param b battle controller
+ * @param bloc verified block payload
+ * @param a first card for a battle opening
+ * @param d second card for a battle opening
+ * @return BATTLES_OK on success, or a replay error
  */
 BattlesResultat battles_rejouer(Battles *b, const char *bloc, Carte *a, Carte *d)
 {
@@ -830,9 +1009,11 @@ BattlesResultat battles_rejouer(Battles *b, const char *bloc, Carte *a, Carte *d
     return r;
 }
 
-/*
- * Poll expired battles once per second until shutdown is requested. Deadline checks and
- * client actions share the chain mutex while reads remain unblocked during persistence.
+/**
+ * Processes expired battles once per second until shutdown is requested
+ *
+ * @param contexte battle controller passed to the worker
+ * @return 0 when the worker stops
  */
 #ifdef _WIN32
 static DWORD WINAPI temporiser(LPVOID contexte)
@@ -859,10 +1040,13 @@ static void *temporiser(void *contexte)
     return 0;
 }
 
-/*
- * Close overdue restored battles before starting the timer worker. Call only after
- * successful blockchain verification and complete replay. A temporary storage failure
- * (BATTLES_STOCKAGE) is recoverable: the timer still starts to retry per RM-26.
+/**
+ * Closes overdue restored battles before starting the timer worker. Call only after successful
+ * blockchain verification and complete replay. If the first pass returns BATTLES_STOCKAGE, the
+ * worker still starts and retries under RM-26
+ *
+ * @param b battle controller
+ * @return 1 if the worker starts, 0 otherwise
  */
 int battles_demarrer_timer(Battles *b)
 {
@@ -885,9 +1069,11 @@ int battles_demarrer_timer(Battles *b)
     return 1;
 }
 
-/*
- * Request timer shutdown under the state lock and join the worker before releasing its
- * resources.
+/**
+ * Requests timer shutdown under the state lock and joins the worker before releasing its
+ * resources
+ *
+ * @param b battle controller
  */
 void battles_arreter_timer(Battles *b)
 {
@@ -905,9 +1091,11 @@ void battles_arreter_timer(Battles *b)
     b->timer_actif = 0;
 }
 
-/*
- * Stop the timer, release reservations and free battles and votes. Borrowed cards, sessions,
- * recommendations and the lock must remain alive until destruction completes.
+/**
+ * Stops the timer, releases reservations and frees battles and votes. Borrowed cards,
+ * sessions, recommendations and the lock must remain alive until destruction completes
+ *
+ * @param b battle controller to destroy
  */
 void battles_detruire(Battles *b)
 {

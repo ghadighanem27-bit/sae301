@@ -11,7 +11,7 @@ typedef struct {
     char auteur[33];
     uint64_t carte_id;
 } RecommandationAction;
-/* Internal results for the controller. */
+/* Results returned by the recommendation controller */
 typedef enum {
     RECOMMANDATIONS_OK, RECOMMANDATIONS_NON_AUTHENTIFIE,
     RECOMMANDATIONS_CARTE_ABSENTE, RECOMMANDATIONS_STATUT_INTERDIT,
@@ -20,35 +20,85 @@ typedef enum {
     RECOMMANDATIONS_INVALIDES, RECOMMANDATIONS_CARTE_INACTIVE,
     RECOMMANDATIONS_CARTE_ARCHIVEE
 } RecommandationsResultat;
-/* Same persistence contract as CartesEnregistrer, with a typed action.
- * Use recommandations_serialiser to encode the block payload. Return 1 only
- * after durable commit; failure must leave storage unchanged.
- * Synchronous callback: do not reenter, retain pointers or mutate projection.
+/**
+ * Commits a typed action synchronously. The callback receives the caller context and the
+ * action, which recommandations_serialiser encodes for the block. Avoid reentry, retaining
+ * pointers and modifying projected state.
+ *
+ * @return 1 after durable commit, 0 on failure with storage unchanged
  */
 typedef int (*RecommandationsEnregistrer)(void *, const RecommandationAction *);
-/* Borrow the distinct chain mutex (validation + persistence/mining) and state
- * rwlock (RAM projection writes and concurrent reads), plus authenticated
- * sessions. verrou_chaine and verrou_etat must be distinct non-NULL locks.
- * Public operations lock them in order: verrou_chaine then verrou_etat.
+/**
+ * Creates the recommendation controller with distinct non-NULL chain and state locks. Public
+ * operations acquire the chain lock before the state lock
+ *
+ * @param sessions borrowed session registry
+ * @param verrou_chaine chain lock for validation and persistence
+ * @param verrou_etat distinct shared state lock
+ * @param enregistrer durable persistence callback
+ * @param contexte context passed to the callback
+ * @return new recommendation controller, or NULL on invalid input or allocation failure
  */
 Recommandations *recommandations_creer(Comptes *sessions,
     CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
     RecommandationsEnregistrer enregistrer, void *contexte);
+/**
+ * Frees recommendation entries after all workers have stopped. Borrowed sessions and the lock
+ * remain owned by the caller
+ *
+ * @param r recommendation controller to free
+ */
 void recommandations_detruire(Recommandations *r);
-/* Historical wrappers that collapse inactive and archived refusals into
- * RECOMMANDATIONS_STATUT_INTERDIT. For exact RM-31 protocol errors, callers and
- * the parser MUST use recommandations_traiter below. */
+/**
+ * Recommends an active card using the legacy refusal groups. Use recommandations_traiter for
+ * exact RM-31 errors
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte card to recommend
+ * @return RECOMMANDATIONS_OK on success, or a recommendation error
+ */
 RecommandationsResultat recommandations_recommander(Recommandations *r,
     Connexion connexion, const Carte *carte);
+/**
+ * Ends an active recommendation using the legacy refusal groups. Use recommandations_traiter
+ * for exact RM-31 errors
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte card to repudiate
+ * @return RECOMMANDATIONS_OK on success, or a repudiation error
+ */
 RecommandationsResultat recommandations_repudier(Recommandations *r,
     Connexion connexion, const Carte *carte);
-/* Detailed command handling with distinct inactive and archived statuses (RM-31). */
+/**
+ * Processes a recommendation action with distinct inactive and archived refusals for RM-31
+ *
+ * @param r recommendation controller
+ * @param connexion author's connection
+ * @param carte target card, or NULL if missing
+ * @param type requested action type
+ * @return RECOMMANDATIONS_OK on success, or a detailed recommendation error
+ */
 RecommandationsResultat recommandations_traiter(Recommandations *, Connexion,
     const Carte *, RecommandationType);
-/* Encode RECOMMANDER|author|card or REPUDIER|author|card into a caller buffer.
- * Return its byte length on success, zero on failure. */
+/**
+ * Encodes a RECOMMANDER|author|card or REPUDIER|author|card block payload
+ *
+ * @param action typed recommendation action to encode
+ * @param bloc output buffer for the NUL-terminated payload
+ * @param capacite capacity of the buffer in bytes
+ * @return payload byte length excluding the terminator, or 0 on failure
+ */
 size_t recommandations_serialiser(const RecommandationAction *, char *, size_t);
-/* Replay a recorded block payload after chain verification, in global order. */
+/**
+ * Applies a recommendation payload in global chain order after chain verification
+ *
+ * @param r recommendation controller
+ * @param bloc verified block payload
+ * @param carte card identified by the action
+ * @return RECOMMANDATIONS_OK on success, or a replay error
+ */
 RecommandationsResultat recommandations_rejouer(Recommandations *,
     const char *bloc, const Carte *);
 typedef struct {
@@ -58,30 +108,63 @@ typedef struct {
 } RecommandationVue;
 typedef struct {
     char auteur[33];
-    /* 1 if moved to the winning card (push false on loser + true on winner);
-     * 0 if deactivated only because the author already recommended the winner. */
+    /* 1 if moved to the winner. In that case notify removal from the loser and
+     * addition to the winner. 0 if removed only because the author already
+     * recommended the winner. */
     int transferee;
 } RecommandationTransfert;
-/* Distinct active authors count; the RM-12 formula lives in valeur.c. */
+/**
+ * Counts distinct active authors under the state read lock. See valeur.c for the RM-12 value
+ * calculation
+ *
+ * @param r recommendation controller
+ * @param carte_id card ID
+ * @return number of distinct active authors for the card
+ */
 size_t recommandations_actives(Recommandations *r, uint64_t carte_id);
-/* Unlocked read for RM-12/13: caller MUST hold verrou_etat (read or write)
- * across cards and recommendations reads. */
+/**
+ * Counts distinct active authors for RM-12 and RM-13. Hold the shared state lock for both card
+ * and recommendation reads
+ *
+ * @param r recommendation controller
+ * @param carte_id card ID
+ * @return number of distinct active authors for the card
+ */
 size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t carte_id);
-/* Enumerate recommendations under verrou_etat (read) for GET_CONTEXT.
- * Copies up to capacite entries into sortie (when non-NULL) and returns the total count. */
+/**
+ * Enumerates recommendations under the state read lock for GET_CONTEXT
+ *
+ * @param r recommendation controller
+ * @param sortie optional output array of recommendation views
+ * @param capacite capacity of the output array
+ * @return total number of recommendation entries
+ */
 size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, size_t capacite);
-/* Project a battle transfer under verrou_etat (write), merging active duplicates.
- * Copies up to capacite affected authors into transferts (when non-NULL) so the server
- * can push REC|pseudo|idPerdante|false and REC|pseudo|idGagnante|true per docs/socket.md.
- * Returns the total number of active recommendations affected on perdante. */
+/**
+ * Transfers recommendations under the shared state write lock, merging active duplicates. The
+ * copied results support REC|pseudo|idPerdante|false and, when transferred,
+ * REC|pseudo|idGagnante|true notifications
+ *
+ * @param r recommendation controller
+ * @param perdante losing card ID
+ * @param gagnante winning card ID
+ * @param transferts optional output array of affected authors
+ * @param capacite capacity of the output array
+ * @return total number of active recommendations affected on the losing card
+ */
 size_t recommandations_transferer_verrouillees(Recommandations *r,
     uint64_t perdante, uint64_t gagnante,
     RecommandationTransfert *transferts, size_t capacite);
-/* State restoration ONLY from validated chain/state, before serving clients.
- * Feed every historical recommendation, with its CURRENT card and active flag.
- * This also permits restoring a recommendation already transferred by RM-17
- * onto the winning card. Does not perform a transfer or write any block.
- * An active duplicate is rejected; inactive history entries are retained.
+/**
+ * Restores each historical recommendation from validated chain or state data before accepting
+ * clients. Use its current card and active flag, including after an RM-17 transfer. Active
+ * duplicates are rejected and inactive entries are retained
+ *
+ * @param r recommendation controller
+ * @param auteur recorded author's username
+ * @param carte_id current card ID
+ * @param active nonzero if the entry is active
+ * @return RECOMMANDATIONS_OK on success, or a validation, duplicate or memory error
  */
 RecommandationsResultat recommandations_restaurer(Recommandations *r,
     const char *auteur, uint64_t carte_id, int active);
