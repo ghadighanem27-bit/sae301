@@ -3,19 +3,22 @@ package controller;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import reseau.ErreurReseau;
 import reseau.NetworkClient;
 import reseau.NetworkListener;
-import vue.AlerteUtil;
+import vue.Logo;
 import vue.ValidateurSaisie;
 
 /**
@@ -29,6 +32,9 @@ public class InscriptionController implements NetworkListener {
 
     /** Width of the form, in pixels. */
     private static final double LARGEUR_FORMULAIRE = 420;
+
+    /** Width of the port field, in pixels. */
+    private static final double LARGEUR_PORT = 110;
 
     /** Application used to change the screen. */
     private final ClientApplication application;
@@ -74,38 +80,72 @@ public class InscriptionController implements NetworkListener {
     }
 
     /**
-     * Builds the view of the screen.
+     * Builds the view of the screen, as in page_inscription.png: logo, name of the
+     * application, labelled fields, a full-width button. The address and the port
+     * of client.md section 4.3 are kept on one line above the pseudo, as on the login
+     * screen, and a link goes back to the login screen.
      */
     private void construireInterface() {
-        Label titre = new Label("Inscription");
+        Label titre = new Label("CityMatch");
         titre.getStyleClass().add("titre-ecran");
         champAdresseIp = new TextField();
-        champAdresseIp.setPromptText("Adresse IP du serveur");
+        champAdresseIp.setPromptText("ex. 127.0.0.1");
         champPort = new TextField(PORT_PAR_DEFAUT);
-        champPort.setPromptText("Port");
+        champPort.setPromptText("8000");
+        champPort.setPrefWidth(LARGEUR_PORT);
         champPseudo = new TextField();
-        champPseudo.setPromptText("Pseudo (3 à 32 caractères : lettres, chiffres, _ . -)");
+        champPseudo.setPromptText("Votre pseudo");
         champMotDePasse = new PasswordField();
-        champMotDePasse.setPromptText("Mot de passe (8 à 64 caractères)");
+        champMotDePasse.setPromptText("Votre mot de passe");
         champConfirmation = new PasswordField();
-        champConfirmation.setPromptText("Confirmation du mot de passe");
+        champConfirmation.setPromptText("Votre mot de passe");
         labelErreur = new Label();
         labelErreur.getStyleClass().add("message-erreur");
-        boutonInscrire = new Button("CRÉER LE COMPTE");
+        boutonInscrire = new Button("Inscription");
         boutonInscrire.getStyleClass().add("bouton-primaire");
+        boutonInscrire.setMaxWidth(Double.MAX_VALUE);
         boutonInscrire.setDefaultButton(true);
         boutonInscrire.setOnAction(e -> onInscrireClicked());
         Hyperlink lienRetour = new Hyperlink("Retour à la connexion");
+        lienRetour.setMaxWidth(Double.MAX_VALUE);
+        lienRetour.setAlignment(Pos.CENTER);
         lienRetour.setOnAction(e -> onRetourConnexionClicked());
 
-        VBox formulaire = new VBox(12, titre, champAdresseIp, champPort, champPseudo,
-                champMotDePasse, champConfirmation, labelErreur, boutonInscrire, lienRetour);
+        VBox adresse = champAvecLabel("Adresse IP du serveur", champAdresseIp);
+        HBox.setHgrow(adresse, Priority.ALWAYS);
+        HBox ligneAdresse = new HBox(12, adresse, champAvecLabel("Port", champPort));
+        VBox formulaire = new VBox(12, logo(), titre, ligneAdresse,
+                champAvecLabel("Pseudo", champPseudo), champAvecLabel("Mot de passe", champMotDePasse),
+                champAvecLabel("Confirmer votre mot de passe", champConfirmation),
+                labelErreur, boutonInscrire, lienRetour);
         formulaire.getStyleClass().add("formulaire");
         formulaire.setPadding(new Insets(24));
         formulaire.setMaxWidth(LARGEUR_FORMULAIRE);
         formulaire.setMaxHeight(Region.USE_PREF_SIZE);
         formulaire.setAlignment(Pos.CENTER_LEFT);
         racine = new StackPane(formulaire);
+    }
+
+    /**
+     * Builds the logo shown at the top of the form.
+     *
+     * @return the logo, centered in its box
+     */
+    private static Node logo() {
+        HBox boite = new HBox(Logo.creer(180));
+        boite.setAlignment(Pos.CENTER);
+        return boite;
+    }
+
+    /**
+     * Puts a label above a field.
+     *
+     * @param libelle text of the label
+     * @param champ field to label
+     * @return the label and its field
+     */
+    private static VBox champAvecLabel(String libelle, Node champ) {
+        return new VBox(4, new Label(libelle), champ);
     }
 
     /**
@@ -144,7 +184,7 @@ public class InscriptionController implements NetworkListener {
         if (ip.isEmpty() || pseudo.isEmpty() || motDePasse.isEmpty()) {
             erreur = "Tous les champs sont obligatoires";
         } else if (lirePort() < 0) {
-            erreur = "Le port doit être un nombre entre 1 et 65535";
+            erreur = "Le port doit être un nombre";
         } else if (ValidateurSaisie.contientCaractereInterdit(ip)) {
             erreur = "Caractère interdit dans l'adresse";
         } else if (!ValidateurSaisie.validerPseudo(pseudo)) {
@@ -161,12 +201,15 @@ public class InscriptionController implements NetworkListener {
     /**
      * Reads the port field.
      *
-     * @return the port, or -1 if the field is not a valid port number
+     * @return the port, or -1 if the field is not numeric
      */
     private int lirePort() {
+        String texte = champPort.getText().trim();
+        if (!texte.matches("\\d+")) {
+            return -1;
+        }
         try {
-            int port = Integer.parseInt(champPort.getText().trim());
-            return port >= 1 && port <= 65535 ? port : -1;
+            return Integer.parseInt(texte);
         } catch (NumberFormatException e) {
             return -1;
         }
@@ -209,7 +252,7 @@ public class InscriptionController implements NetworkListener {
 
     /**
      * Account created: closes the registration socket (it is not reused for the
-     * login), tells the user and goes back to the login screen.
+     * login) and goes back to the login screen.
      *
      * @param pseudo pseudo of the new account
      */
@@ -218,7 +261,6 @@ public class InscriptionController implements NetworkListener {
         networkClient.retirerEcouteur(this);
         networkClient.deconnecter();
         application.afficherConnexion();
-        AlerteUtil.afficherInfo("Compte créé : vous pouvez maintenant vous connecter.");
     }
 
     /**

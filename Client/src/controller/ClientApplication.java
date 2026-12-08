@@ -6,13 +6,15 @@ import javafx.geometry.Pos;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
-import javafx.scene.layout.StackPane;
+import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import model.Battle;
+import model.Carte;
 import model.ClientState;
 import reseau.NetworkClient;
 import reseau.NetworkListener;
 import vue.AlerteUtil;
+import vue.BarreNavigation;
 
 /**
  * Entry point of the client (client.md section 4.1): opens the main window and
@@ -40,6 +42,12 @@ public class ClientApplication extends Application implements NetworkListener {
 
     /** Single instance of the shared state. */
     private ClientState clientState;
+
+    /** Reopens the screen currently displayed (set by the screens of the menu). */
+    private Runnable ecranCourant;
+
+    /** Reopens the screen that was displayed before the creation form. */
+    private Runnable ecranPrecedent;
 
     /** Whether the current screen is the login or the registration screen. */
     private boolean surEcranAcces;
@@ -104,14 +112,101 @@ public class ClientApplication extends Application implements NetworkListener {
 
     /**
      * Shows the dashboard. The current user is in {@code ClientState}.
-     * Temporary screen until {@code DashboardController} is written.
      */
     public void afficherDashboard() {
-        Label provisoire = new Label("Tableau de bord : écran à écrire");
-        provisoire.getStyleClass().add("titre-ecran");
-        StackPane racine = new StackPane(provisoire);
-        racine.setAlignment(Pos.CENTER);
-        afficherEcran(racine, "Tableau de bord");
+        ecranCourant = this::afficherDashboard;
+        afficherEcran(new DashboardController(this, networkClient, clientState).getRacine(),
+                "Tableau de bord");
+    }
+
+    /**
+     * Shows the "Mes cartes" screen.
+     */
+    public void afficherMesCartes() {
+        ecranCourant = this::afficherMesCartes;
+        afficherEcran(new MesCartesController(this, networkClient, clientState).getRacine(), "Mes cartes");
+    }
+
+    /**
+     * Shows the "Explorer les cartes" screen (temporary screen until it is written).
+     */
+    public void afficherListeCartes() {
+        ecranCourant = this::afficherListeCartes;
+        afficherEcran(new ListeCartesController(this, networkClient, clientState).getRacine(),
+                "Explorer les cartes");
+    }
+
+    /**
+     * Shows the "Mes recommandations" screen (temporary screen until it is written).
+     */
+    public void afficherMesRecommandations() {
+        ecranCourant = this::afficherMesRecommandations;
+        afficherProvisoire("Mes recommandations", BarreNavigation.RECOMMANDATIONS);
+    }
+
+    /**
+     * Shows the profile of the current user (temporary screen until it is written).
+     */
+    public void afficherProfil() {
+        afficherProvisoire("Profil", "");
+    }
+
+    /**
+     * Shows the detail of a card, remembering the screen to come back to.
+     *
+     * @param carte card to show
+     */
+    public void afficherDetailCarte(Carte carte) {
+        ecranPrecedent = ecranCourant;
+        afficherEcran(new DetailCarteController(this, networkClient, clientState, carte).getRacine(),
+                "Détail d'une carte");
+    }
+
+    /**
+     * Shows the card creation form, remembering the screen to come back to.
+     */
+    public void afficherCreationCarte() {
+        ecranPrecedent = ecranCourant;
+        afficherEcran(new CreationCarteController(this, networkClient, clientState).getRacine(), "Créer une carte");
+    }
+
+    /**
+     * Goes back to the screen displayed before the creation form (the dashboard if unknown).
+     */
+    public void revenirEcranPrecedent() {
+        if (ecranPrecedent == null) {
+            afficherDashboard();
+        } else {
+            ecranPrecedent.run();
+        }
+    }
+
+    /**
+     * Shows a battle (temporary screen until it is written).
+     *
+     * @param battle battle to show
+     */
+    public void afficherBattle(Battle battle) {
+        afficherProvisoire("Battle " + battle.getId(), BarreNavigation.DASHBOARD);
+    }
+
+    /**
+     * Temporary screen of a screen that is not written yet: a title and the navigation,
+     * so that the user is never stuck.
+     *
+     * @param titre title of the screen
+     * @param entree entry of the menu to highlight
+     */
+    private void afficherProvisoire(String titre, String entree) {
+        BarreNavigation barre = new BarreNavigation(this, clientState, entree);
+        Label libelle = new Label(titre + " : écran à écrire");
+        libelle.getStyleClass().add("titre-ecran");
+        BorderPane racine = new BorderPane();
+        racine.setLeft(barre.getMenuLateral());
+        racine.setCenter(libelle);
+        racine.setTop(barre.getBoutonPseudo());
+        BorderPane.setAlignment(barre.getBoutonPseudo(), Pos.CENTER_RIGHT);
+        afficherEcran(racine, titre);
     }
 
     /**
