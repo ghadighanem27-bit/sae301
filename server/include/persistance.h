@@ -10,20 +10,38 @@
  
 /**All functions that can fail return either DB_OK or DB_ERR.
 This is more readable than writing 0 and -1 everywhere.*/
-#define DB_OK   0   
-#define DB_ERR -1
 
-
-/** Returns the connection string ($SAE_DB_CONNINFO or a local default). */
-const char *bd_chaine_connexion_defaut(void);
+#define PERSISTANCE_OK       0
+#define PERSISTANCE_ERREUR  -1
  
-/** Connects to PostgreSQL. On failure the server runs without database (memory-only mode). */
-int  bd_connecter(const char *chaine_connexion);
+/**
+ * Connects to PostgreSQL. NULL means "use $SAE_DB_CONNINFO, else a local default".
+ * On failure the server runs without database (memory-only mode).
+ */
+int  persistance_connecter(const char *chaine_connexion);
+void persistance_fermer(void);
  
-/** Closes the connection. */
-void bd_fermer(void);
-
 /** Returns 1 if the server runs without database. */
-int  bd_est_en_memoire_seule(void); 
-
-#endif 
+int  persistance_sans_base(void);
+ 
+/** Saves a mined block and its effects in one transaction. Call it before adding the block in RAM. */
+int  persistance_sauvegarder_bloc(const Bloc *bloc);
+ 
+/**
+ * Loads all blocks into bc (premier, dernier, taille). bc->difficulte is not touched.
+ * Returns the block count (0 if empty) or PERSISTANCE_ERREUR. Release with bc_liberer().
+ */
+int  persistance_charger_chaine(Blockchain *bc);
+ 
+/** Recomputes the state tables from the chain. */
+int  persistance_reconstruire_etat(const Blockchain *bc);
+ 
+/** Adapter for the accounts module: find / insert an account in PostgreSQL. */
+ComptesStockage persistance_stockage_comptes(void);
+ 
+#ifdef SAE_TESTING
+/** TESTS ONLY: empties every table. */
+int  persistance_tout_vider(void);
+#endif
+ 
+#endif /* PERSISTANCE_H */
