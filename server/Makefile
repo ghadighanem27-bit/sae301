@@ -28,8 +28,9 @@ LEGITIMATIONS_BIN := tests/test_legitimations
 ERREURS_BIN := tests/test_erreurs
 SCENARIOS_BIN := tests/scenarios
 RESEAU_BIN := tests/test_reseau
+CONTROLEUR_BIN := tests/test_controleur
 
-TEST_BINS := $(VALEURS_BIN) $(BATTLES_BIN) $(LEGITIMATIONS_BIN) $(ERREURS_BIN) $(SCENARIOS_BIN) $(RESEAU_BIN)
+TEST_BINS := $(VALEURS_BIN) $(BATTLES_BIN) $(LEGITIMATIONS_BIN) $(ERREURS_BIN) $(SCENARIOS_BIN) $(RESEAU_BIN) $(CONTROLEUR_BIN)
 
 .PHONY: all test clean
 
@@ -53,6 +54,10 @@ $(LEGITIMATIONS_BIN): $(COMMON_TEST_SRCS) tests/test_legitimations.c src/control
 $(ERREURS_BIN): $(COMMON_TEST_SRCS) tests/test_erreurs.c src/controleur/erreur.c
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(CONTROLEUR_BIN): $(COMMON_TEST_SRCS) tests/test_controleur.c src/controleur/controleur.c \
+	src/controleur/valeur.c src/controleur/battle.c src/controleur/legitimation.c src/controleur/inactivation.c
+	$(CC) $(CFLAGS) -DTEST_THREADS $(PTHREAD_FLAGS) $^ -o $@
+
 $(SCENARIOS_BIN): $(COMMON_TEST_SRCS) \
 	tests/support/simulation.c \
 	tests/scenarios.c tests/scenarios_cartes.c \
@@ -71,6 +76,7 @@ test: $(TEST_BINS)
 	./$(ERREURS_BIN)
 	./$(SCENARIOS_BIN)
 	./$(RESEAU_BIN)
+	./$(CONTROLEUR_BIN)
 
 clean:
 	rm -f $(TEST_BINS) $(SERVER_BIN)

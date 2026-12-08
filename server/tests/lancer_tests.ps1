@@ -19,6 +19,11 @@ $programmes = [ordered]@{
     Battles = @('tests/test_battles.c', 'src/controleur/battle.c')
     Legitimations = @('tests/test_legitimations.c', 'src/controleur/valeur.c', 'src/controleur/legitimation.c')
     Erreurs = @('tests/test_erreurs.c', 'src/controleur/erreur.c')
+    Controleur = @(
+        'tests/test_controleur.c', 'src/controleur/controleur.c',
+        'src/controleur/valeur.c', 'src/controleur/battle.c',
+        'src/controleur/legitimation.c', 'src/controleur/inactivation.c'
+    )
     Scenarios = @(
         'tests/support/simulation.c',
         'tests/scenarios.c', 'tests/scenarios_cartes.c',
@@ -38,7 +43,7 @@ try {
         try {
             $options = @('-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-Itests/support', '-Iinclude')
             if ($nomTest -eq 'Scenarios') { $options += '-DSIMULATION_COMPTES' }
-            if ($nomTest -eq 'Battles' -and $Threads) { $options += '-DTEST_THREADS' }
+            if ($nomTest -eq 'Controleur' -or ($nomTest -eq 'Battles' -and $Threads)) { $options += '-DTEST_THREADS' }
             $sources = $sourcesCommunes + $programmes[$nomTest]
             Write-Host "Tests : $nomTest"
             & $cheminGcc @options @sources -o $executableTest
