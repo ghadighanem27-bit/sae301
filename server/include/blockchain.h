@@ -1,85 +1,72 @@
 #ifndef BLOCKCHAIN_H
 #define BLOCKCHAIN_H
 
+#include <stdint.h>
+
 #define TAILLE_HASH 64
 #define TAILLE_DATA 1024
 #define TAILLE_RAISON 64
+#define BC_DIFFICULTE_DEFAUT 4
 
-/* One block of the chain */
+/* The block fields saved in PostgreSQL. The link only exists in memory. */
 typedef struct Bloc {
-    long id_bloc;
-    long horodatage;
+    int64_t id_bloc;
+    int64_t horodatage;
     char data[TAILLE_DATA];
     char prev_hash[TAILLE_HASH + 1];
-    long nonce;
+    int64_t nonce;
     char hash[TAILLE_HASH + 1];
     struct Bloc *suivant;
 } Bloc;
 
-/* The chain: a linked list of blocks */
+/* Initialize with {0}. The chain owns the blocks it contains. */
 typedef struct {
     Bloc *premier;
     Bloc *dernier;
-    long taille;
+    int64_t taille;
     int difficulte;
 } Blockchain;
 
-/* Result of the chain verification */
+/* Position of the first invalid block, or -1 on success. */
 typedef struct {
     int valide;
-    long id_invalide;
+    int64_t id_invalide;
     char raison[TAILLE_RAISON];
 } ResultatVerif;
 
 /**
- * Computes the SHA-256 hash of a block
- *
- * @param bloc the block to hash
- * @param resultat output buffer for the hash (at least 65 chars)
- * @return 0 on success, -1 if the text to hash is too long
+ * Hash id|timestamp|data|prev_hash|nonce without the terminating zero byte.
+ * Write 64 lowercase hex digits and a terminator. Return 0 on success.
  */
 int calculer_hash(const Bloc *bloc, char *resultat);
 
 /**
- * Creates the chain with its genesis block
- *
- * @param bc the chain to initialize
- * @param difficulte number of leading zeros required in a hash
- * @return 0 on success, -1 on error
+ * Mine and append the genesis block to an empty chain.
+ * Use BC_DIFFICULTE_DEFAUT for a normal run. Return 0 on success or -1 on error.
  */
 int bc_initialiser(Blockchain *bc, int difficulte);
 
 /**
- * Creates and mines a block, without adding it to the chain
- *
- * @param bc the chain the block will follow
- * @param data the action stored in the block
- * @param horodatage creation time of the block
- * @return the mined block, or NULL on error
+ * Mine the next block without changing the chain. Return NULL on failure.
+ * The caller owns the block until a successful bc_ajouter_bloc call.
  */
-Bloc *bc_creer_bloc(const Blockchain *bc, const char *data, long horodatage);
+Bloc *bc_creer_bloc(const Blockchain *bc, const char *data, int64_t horodatage);
 
 /**
- * Adds an already mined block at the end of the chain
- *
- * @param bc the chain
- * @param bloc the mined block to add
+ * Append a block with suivant set to NULL. On success, the chain owns it.
+ * Return 0 on success or -1 on error. To reload, append the saved blocks in
+ * order, then call bc_verifier before replaying their actions.
+ * Keep the server write lock from mining through SQL commit and append.
  */
-void bc_ajouter_bloc(Blockchain *bc, Bloc *bloc);
+int bc_ajouter_bloc(Blockchain *bc, Bloc *bloc);
 
 /**
- * Verifies the whole chain and reports the first invalid block
- *
- * @param bc the chain to verify
- * @return a result with the validity, the invalid block id and the reason
+ * Verify genesis, indices, hashes, links and proof of work. Read the
+ * difficulty from genesis and report the first invalid position.
  */
 ResultatVerif bc_verifier(const Blockchain *bc);
 
-/**
- * Frees all the blocks of the chain
- *
- * @param bc the chain to free
- */
+/** Free all owned blocks and reset the chain to its empty state. */
 void bc_liberer(Blockchain *bc);
 
 #endif
