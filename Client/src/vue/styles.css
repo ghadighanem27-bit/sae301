@@ -1,0 +1,331 @@
+/*
+ * JavaFX stylesheet of the client, applying the graphic charter v2.0
+ * (docs/charte-graphique/charte-graphique-villes.pdf).
+ * Flat design: no shadow, no rounded corner, no gradient.
+ * Load it on each Scene: scene.getStylesheets().add(AlerteUtil.FEUILLE_DE_STYLE).
+ */
+
+/* 2. Colours (looked-up colours named as in the charter) */
+.root {
+    -fond: #F7EDE9;
+    -nav: #F2DECB;
+    -carte: #FFFEFC;
+    -prim: #A9573F;
+    -sec: #6E3F3B;
+    -t1: #3A312F;
+    -t2: #6B5F5C;
+    -filet: #E6DCD6;
+    -fx-font-family: "Public Sans", "Segoe UI", "Helvetica Neue", sans-serif;
+    -fx-font-size: 13px;
+    -fx-background-color: -fond;
+    -fx-text-fill: -t1;
+    -fx-accent: -prim;
+    -fx-focus-color: -prim;
+    -fx-faint-focus-color: transparent;
+}
+
+.label {
+    -fx-text-fill: -t1;
+}
+
+/* 3. Typography */
+.titre-ecran {
+    -fx-font-size: 24px;
+    -fx-font-weight: 800;
+}
+
+.titre-carte {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+
+.sous-titre {
+    -fx-font-size: 14px;
+    -fx-font-weight: 600;
+}
+
+.metadonnee {
+    -fx-font-size: 11px;
+    -fx-text-fill: -t2;
+}
+
+.texte-secondaire {
+    -fx-text-fill: -t2;
+}
+
+.message-erreur {
+    -fx-text-fill: -sec;
+}
+
+/* 4. Buttons: one primary per decision zone, height 36 px, white text on colour */
+.button {
+    -fx-background-radius: 0;
+    -fx-border-radius: 0;
+    -fx-effect: null;
+    -fx-pref-height: 36px;
+    -fx-min-height: 36px;
+    -fx-padding: 0 16 0 16;
+    -fx-font-size: 12px;
+    -fx-font-weight: 600;
+    -fx-cursor: hand;
+}
+
+.bouton-primaire {
+    -fx-background-color: -prim;
+    -fx-text-fill: #FFFFFF;
+}
+
+.bouton-secondaire {
+    -fx-background-color: -sec;
+    -fx-text-fill: #FFFFFF;
+}
+
+.bouton-tertiaire {
+    -fx-background-color: -carte;
+    -fx-border-color: -t1;
+    -fx-border-width: 1px;
+    -fx-text-fill: -t1;
+}
+
+.bouton-primaire:hover {
+    -fx-background-color: derive(-prim, -10%);
+}
+
+.bouton-secondaire:hover {
+    -fx-background-color: derive(-sec, -10%);
+}
+
+.bouton-tertiaire:hover {
+    -fx-background-color: -nav;
+}
+
+.button:disabled {
+    -fx-opacity: 1;
+    -fx-background-color: -filet;
+    -fx-border-color: transparent;
+    -fx-text-fill: -t2;
+}
+
+/* Form fields */
+.text-field, .password-field, .text-area, .combo-box {
+    -fx-background-color: -carte;
+    -fx-background-radius: 0;
+    -fx-border-color: -filet;
+    -fx-border-width: 1px;
+    -fx-border-radius: 0;
+    -fx-text-fill: -t1;
+    -fx-prompt-text-fill: -t2;
+}
+
+.text-area .content {
+    -fx-background-color: -carte;
+    -fx-background-radius: 0;
+}
+
+.text-field:focused, .password-field:focused, .text-area:focused {
+    -fx-border-color: -prim;
+}
+
+/* City card: surface Carte, 1 px rule, 16 px inner padding for the text block */
+.carte-ville {
+    -fx-background-color: -carte;
+    -fx-border-color: -filet;
+    -fx-border-width: 1px;
+}
+
+.carte-ville-texte {
+    -fx-padding: 16;
+    -fx-spacing: 6;
+}
+
+/* Image area without photo: flat Navigation colour, 16:9 set by the view */
+.zone-image {
+    -fx-background-color: -nav;
+}
+
+.formulaire, .panneau {
+    -fx-background-color: -carte;
+    -fx-border-color: -filet;
+    -fx-border-width: 1px;
+    -fx-padding: 20;
+    -fx-spacing: 12;
+}
+
+/* Badges: the state is written as text, never shown by colour only */
+.badge {
+    -fx-padding: 2 8 2 8;
+    -fx-font-size: 11px;
+    -fx-font-weight: 600;
+}
+
+.badge-active {
+    -fx-background-color: -nav;
+    -fx-text-fill: -t1;
+}
+
+.badge-inactive {
+    -fx-background-color: -carte;
+    -fx-border-color: -t2;
+    -fx-text-fill: -t2;
+}
+
+.badge-archivee {
+    -fx-background-color: -filet;
+    -fx-text-fill: -t2;
+}
+
+.badge-verifie {
+    -fx-background-color: -prim;
+    -fx-text-fill: #FFFFFF;
+}
+
+/* 5. Layout: side menu 190 px on Navigation, active entry in Primary */
+.menu-lateral {
+    -fx-background-color: -nav;
+    -fx-pref-width: 190px;
+    -fx-min-width: 190px;
+    -fx-padding: 20 0 20 0;
+    -fx-spacing: 4;
+}
+
+.entree-menu {
+    -fx-background-color: transparent;
+    -fx-text-fill: -t1;
+    -fx-alignment: center-left;
+    -fx-pref-width: 190px;
+    -fx-padding: 0 20 0 20;
+    -fx-font-size: 13px;
+    -fx-font-weight: normal;
+}
+
+.entree-menu:hover {
+    -fx-background-color: derive(-nav, -5%);
+}
+
+.entree-menu-active {
+    -fx-background-color: -prim;
+    -fx-text-fill: #FFFFFF;
+    -fx-font-weight: 600;
+}
+
+.entree-menu-active:hover {
+    -fx-background-color: -prim;
+}
+
+.zone-contenu {
+    -fx-background-color: -fond;
+    -fx-padding: 20;
+    -fx-spacing: 20;
+}
+
+.grille-cartes {
+    -fx-hgap: 20;
+    -fx-vgap: 20;
+}
+
+/* Lists and tables: flat, rules between rows */
+.list-view, .table-view, .scroll-pane {
+    -fx-background-color: -carte;
+    -fx-background-insets: 0;
+    -fx-border-color: -filet;
+    -fx-border-width: 1px;
+    -fx-padding: 0;
+}
+
+.scroll-pane > .viewport {
+    -fx-background-color: -fond;
+}
+
+.list-cell {
+    -fx-background-color: -carte;
+    -fx-text-fill: -t1;
+    -fx-border-color: transparent transparent -filet transparent;
+    -fx-padding: 8 12 8 12;
+}
+
+.list-cell:filled:selected, .table-row-cell:filled:selected {
+    -fx-background-color: -nav;
+    -fx-text-fill: -t1;
+}
+
+.table-view .column-header, .table-view .column-header-background {
+    -fx-background-color: -nav;
+}
+
+.table-row-cell {
+    -fx-background-color: -carte;
+    -fx-border-color: transparent transparent -filet transparent;
+}
+
+/* Filters (ToggleButton) */
+.toggle-button {
+    -fx-background-color: -carte;
+    -fx-background-radius: 0;
+    -fx-border-color: -filet;
+    -fx-text-fill: -t1;
+    -fx-font-size: 12px;
+    -fx-font-weight: 600;
+}
+
+.toggle-button:selected {
+    -fx-background-color: -prim;
+    -fx-border-color: -prim;
+    -fx-text-fill: #FFFFFF;
+}
+
+/* Battle: votes 16 px bold, gauge in Primary on Filet, countdown 14 px semibold */
+.votes-battle {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+
+.vs-battle {
+    -fx-font-size: 24px;
+    -fx-font-weight: 800;
+    -fx-text-fill: -t2;
+}
+
+.compte-a-rebours {
+    -fx-font-size: 14px;
+    -fx-font-weight: 600;
+}
+
+.progress-bar > .track {
+    -fx-background-color: -filet;
+    -fx-background-radius: 0;
+    -fx-background-insets: 0;
+}
+
+.progress-bar > .bar {
+    -fx-background-color: -prim;
+    -fx-background-radius: 0;
+    -fx-background-insets: 0;
+}
+
+.progress-indicator {
+    -fx-progress-color: -prim;
+}
+
+/* Messages: dialog on Carte; an error has a Secondary rule on the left */
+.dialog-pane {
+    -fx-background-color: -carte;
+    -fx-border-color: -filet;
+    -fx-border-width: 1px;
+}
+
+.dialog-pane > .header-panel {
+    -fx-background-color: -carte;
+}
+
+.dialog-pane > .content.label {
+    -fx-text-fill: -t1;
+}
+
+.dialog-pane > .button-bar > .container {
+    -fx-background-color: -carte;
+}
+
+.dialog-erreur {
+    -fx-border-color: -filet -filet -filet -sec;
+    -fx-border-width: 1 1 1 4;
+}

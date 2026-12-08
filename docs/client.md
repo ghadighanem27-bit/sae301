@@ -88,13 +88,15 @@ Une battle est une confrontation entre deux cartes. La durée du vote est un par
 | typeFin | TypeFin | VICTOIRE, TIRAGE_AU_SORT, EGALITE ou ANNULATION ; `null` tant que la battle est en cours. |
 | idBattlePrecedente | Integer | Battle précédente si celle-ci a été ouverte après une égalité, `null` sinon. |
 | idGagnant | Integer | Carte gagnante (`VICTOIRE` ou `TIRAGE_AU_SORT`), `null` si la battle est en cours, annulée ou terminée sur une égalité. |
-| aDejaVote | boolean | Vrai si l'utilisateur courant a déjà voté (désactive les boutons de vote). Passe à vrai à réception de `OK_VOTE`. Le serveur n'envoyant pas le vote déjà émis lors de la restauration du contexte, la valeur est fausse après une reconnexion : le serveur refuse alors le vote avec `409 « Vote déjà enregistré »` et `BattleController` passe `aDejaVote` à vrai (aide visuelle). |
+| aDejaVote | boolean | Vrai si l'utilisateur courant a déjà voté (désactive les boutons de vote). Passe à vrai à réception de `OK_VOTE`, ou du message `VOTE` envoyé avec le contexte après une reconnexion (`socket.md` §3.2). Si le serveur refuse malgré tout le vote avec `409 « Vote déjà enregistré »`, `BattleController` passe `aDejaVote` à vrai (aide visuelle). |
 
 | Méthode | Retour | Description |
 |---|---|---|
 | Battle(int id, int carteAId, int carteBId, String createur, int tempsRestant) | - | Constructeur au lancement : votes à 0, état EN_COURS. Le créateur est `pseudoCourant` pour `OK_BATTLE` et le champ `createur` pour `BATTLE`. |
 | Battle(int id, int carteAId, int carteBId, String createur, int tempsRestant, Integer idBattlePrecedente) | - | Constructeur d'une battle ouverte après une égalité (`idBattlePrecedente` non vide dans `BATTLE`). |
 | decrementerTemps() | void | Retire une seconde sans descendre sous zéro. Appelée par le compte à rebours local de la vue. |
+| mettreAJourVotes(int votesA, int votesB), setADejaVote(boolean) | void | Mise à jour des seuls votes et de l'indicateur de vote (`OK_VOTE`, `VOTE`). |
+| concerne(int carteId) | boolean | Vrai si la carte est l'une des deux cartes de la battle. |
 | getTypeFin(), getIdBattlePrecedente() | TypeFin / Integer | Issue de la battle (`null` en cours) et battle précédente (`null` si la battle n'a pas été ouverte après une égalité). Le contrôleur retrouve la nouvelle battle d'une égalité en cherchant, dans `clientState.getBattles()`, celle dont `idBattlePrecedente` est l'identifiant de la battle terminée. |
 | estEnCours(), estTerminee() | boolean | Comparent `etat` à EN_COURS et TERMINEE. |
 | estEgalite() | boolean | Vrai si `typeFin` vaut EGALITE (la battle est close, une nouvelle battle la remplace). |
@@ -113,6 +115,8 @@ Lie un utilisateur à une carte. Côté client, elle n'a pas d'identifiant propr
 | Méthode | Retour | Description |
 |---|---|---|
 | Recommandation(String utilisateur, int carteId) | - | Constructeur ; `active` vaut vrai par défaut. |
+| Recommandation(String utilisateur, int carteId, boolean active) | - | Constructeur à partir d'un message `REC`, `OK_RECOMMEND` ou `OK_REPUDIATE`. |
+| setActive(boolean active) | void | Reprend l'état reçu du serveur. |
 | repudier() | void | Passe `active` à faux, à réception de la confirmation du serveur. |
 | estDonneePar(String pseudo) | boolean | Vrai si la recommandation a été émise par ce pseudo. Sert à séparer « données » et « reçues ». |
 
@@ -174,6 +178,7 @@ Les énumérations remplacent les chaînes libres : elles évitent les fautes de
 | estLegitime(int carteId) | boolean | Vrai si l'utilisateur courant est légitimé sur cette carte (aide visuelle). |
 | aRecommande(int carteId) | boolean | Vrai si l'utilisateur courant a une recommandation active sur cette carte. |
 | estNouvelleBattleMeConcernant(Battle battle) | boolean | Vrai une seule fois par battle, si l'utilisateur courant possède l'une des deux cartes sans être le créateur, si la battle n'est pas une relance après égalité (`idBattlePrecedente` vide : une relance porte un nouvel identifiant mais la même confrontation), et seulement après la restauration du contexte. Mémorise la battle dans `battlesNotifiees` (pendant la restauration, la battle est mémorisée sans être signalée). |
+| getBattle(int id) | Optional\<Battle\> | Retrouve une battle par son identifiant. |
 | reinitialiser() | void | Vide toutes les listes et remet `contexteRestaure` à faux (déconnexion ou reconnexion). |
 | callbacks de NetworkListener | void | Insère ou met à jour les objets du Modèle à chaque message reçu. `onVoteEnregistre` met à jour les votes de la battle et passe `aDejaVote` à vrai ; `onRecommandationMiseAJour` met à jour `nbRecommandations` de la carte lorsque le compteur est fourni. |
 
@@ -251,6 +256,7 @@ Cette interface définit le contrat de notification entre `NetworkClient` et ses
 | onStatutCarteModifie(int carteId, StatutCarte statut) | Une carte est désactivée ou réactivée (`OK_DEACTIVATE`, `OK_ACTIVATE`). | Statut mis à jour, boutons Désactiver et Réactiver basculés. |
 | onBattleMiseAJour(Battle battle) | Une battle est lancée ou évolue (`OK_BATTLE`, `BATTLE` en cours). | Scores et temps restant mis à jour ; notification par `ClientApplication` si une battle est lancée sur une carte de l'utilisateur. |
 | onVoteEnregistre(int battleId, int votesA, int votesB) | Le serveur confirme le vote de ce client (`OK_VOTE`). | Scores mis à jour, boutons de vote désactivés. |
+| onVoteRestaure(int battleId, int carteId) | Le contexte restaure un vote déjà émis par ce client (`VOTE`). | Boutons de vote désactivés. |
 | onBattleTerminee(Battle battle) | Une battle passe à l'état TERMINEE (`BATTLE` terminée). | Affichage de l'issue : gagnante, égalité (la nouvelle battle est ouverte à part) ou annulation. |
 | onErreurRecue(ErreurReseau erreur) | Le serveur refuse une demande (`ERROR`), ou une erreur locale est détectée avant l'envoi. | Popup ou message d'erreur non bloquant. |
 | onServeurArrete() | Le serveur annonce son arrêt (`SERVER_SHUTDOWN`). | Message « Le serveur s'arrête », retour à l'écran de connexion, `ClientState` réinitialisé (par `ClientApplication`, depuis n'importe quel écran). |
@@ -285,7 +291,11 @@ Représente le format unique des erreurs, `ERROR|code|message`. Les familles d'e
 | versVote(MessageServeur message) | ResultatVote | Convertit `OK_VOTE`. |
 | versRecommandation(MessageServeur message, String pseudoCourant) | Recommandation | Convertit `OK_RECOMMEND`, `OK_REPUDIATE` ou `REC`. |
 | versActionCarte(MessageServeur message, String pseudoCourant) | ActionCarte | Convertit `OK_LEGITIMATE`, `OK_CLAIM`, `OK_AUTHENTICATE` (avec le sceau) ou `ACTION`. |
+| versNouvelleValeur(MessageServeur message) | Integer | `nouvelleValeur` de `OK_RECOMMEND` et `OK_REPUDIATE`, `null` pour toute autre commande. |
 | versErreur(MessageServeur message) | ErreurReseau | Convertit `ERROR`. |
+| contientCaractereInterdit(String texte) | boolean | Méthode statique : vrai si le texte contient `\|` ou un caractère de contrôle. |
+
+Les noms des commandes sont des constantes de `ProtocoleClient` (`LOGIN`, `OK_CARD`, `CARD`…), afin que la syntaxe du protocole ne soit écrite qu'à un seul endroit. Un booléen est transmis `true` ou `false` (`1` ou `0` sont aussi acceptés). Toute méthode `vers…` lève `IllegalArgumentException` sur un message mal formé (nombre de champs, entier, valeur d'énumération ou booléen invalide), que `NetworkClient` intercepte.
 
 ## 4. Contrôleurs et interfaces graphiques
 
@@ -1026,4 +1036,4 @@ sequenceDiagram
     end
 ```
 
-Pour éviter de surcharger le diagramme, les dépendances vers les trois collaborateurs communs (ClientApplication, NetworkClient et ClientState) ne sont pas dessinées une par une : elles auraient ajouté une vingtaine de flèches qui se croisent. Elles sont décrites ci-dessous.
+Pour éviter de surcharger le diagramme, les dépendances vers les trois collaborateurs communs (ClientApplication, NetworkClient et ClientState) ne sont pas dessinées une par une : elles auraient ajouté une vingtaine de flèches qui se croisent. Elles sont décrites ci-dessous.
