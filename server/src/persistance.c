@@ -2,8 +2,9 @@
  * @file persistance.c
  * @brief Saves blocks and accounts in PostgreSQL and loads them back 
 */
-#include "../include/persistance.h"
+#include "persistance.h"
  
+#include <inttypes.h>
 #include <libpq-fe.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -66,26 +67,6 @@ static int connexion_prete(void)
 }
 
 
-/** Returns 1 if the connection works (tries to reconnect if it was lost). */
-static int connexion_est_prete(void) {
-    if (g_memoire_seule) {
-        return 0;
-    }
-    if (PQstatus(g_connexion) != CONNECTION_OK) {
-        PQreset(g_connexion);
-    }
-    return PQstatus(g_connexion) == CONNECTION_OK;
-
-}
-
-/** Adds the user in the table `utilisateur` if it is not there yet. */
-static int assurer_utilisateur(const char *pseudo) {
-    const char *parametres[] = { pseudo };
-    return executer_sql("INSERT INTO utilisateur(pseudo) VALUES($1) ON CONFLICT DO NOTHING", 1, params);
-
-}
-
- 
 /* ----------------------------Helpers------------------------------------ */
  
 /**
@@ -240,7 +221,7 @@ static int appliquer_bloc(const Bloc *bloc)
     const char *action;
  
     snprintf(ligne, sizeof ligne, "%s", bloc->data);   /* separer_champs() modifies its input */
-    snprintf(numero_bloc, sizeof numero_bloc, "%ld", bloc->id_bloc);
+    snprintf(numero_bloc, sizeof numero_bloc, "%" PRId64, bloc->id_bloc);
     separer_champs(ligne, champs);
     parametres[0] = numero_bloc;
     for (int i = 1; i < MAX_CHAMPS; i++) {
@@ -276,9 +257,9 @@ static int inserer_bloc(const Bloc *bloc)
     char id[24], horodatage[24], nonce[24];
     const char *parametres[] = { id, horodatage, bloc->data, bloc->prev_hash, nonce, bloc->hash };
  
-    snprintf(id, sizeof id, "%ld", bloc->id_bloc);
-    snprintf(horodatage, sizeof horodatage, "%ld", bloc->horodatage);
-    snprintf(nonce, sizeof nonce, "%ld", bloc->nonce);
+    snprintf(id, sizeof id, "%" PRId64, bloc->id_bloc);
+    snprintf(horodatage, sizeof horodatage, "%" PRId64, bloc->horodatage);
+    snprintf(nonce, sizeof nonce, "%" PRId64, bloc->nonce);
     return executer_sql("INSERT INTO blockchain(id_bloc,horodatage,data,prev_hash,nonce,hash) "
                         "VALUES($1::bigint,$2::bigint,$3,$4,$5::bigint,$6)", 6, parametres);
 }
@@ -342,11 +323,11 @@ int persistance_charger_chaine(Blockchain *bc)
                 break;
             }
             /* Columns, in order: id_bloc, horodatage, data, prev_hash, nonce, hash. */
-            bloc->id_bloc = strtol(PQgetvalue(resultat, ligne, 0), NULL, 10);
-            bloc->horodatage = strtol(PQgetvalue(resultat, ligne, 1), NULL, 10);
+            bloc->id_bloc = strtoimax(PQgetvalue(resultat, ligne, 0), NULL, 10);
+            bloc->horodatage = strtoimax(PQgetvalue(resultat, ligne, 1), NULL, 10);
             snprintf(bloc->data, sizeof bloc->data, "%s", PQgetvalue(resultat, ligne, 2));
             snprintf(bloc->prev_hash, sizeof bloc->prev_hash, "%s", PQgetvalue(resultat, ligne, 3));
-            bloc->nonce = strtol(PQgetvalue(resultat, ligne, 4), NULL, 10);
+            bloc->nonce = strtoimax(PQgetvalue(resultat, ligne, 4), NULL, 10);
             snprintf(bloc->hash, sizeof bloc->hash, "%s", PQgetvalue(resultat, ligne, 5));
             if (bc->dernier == NULL) {
                 bc->premier = bloc;
