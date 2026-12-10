@@ -411,7 +411,9 @@ static int trouver_compte(void *contexte_inutilise, const char *cle, Compte *tro
     }
     pthread_mutex_lock(&g_verrou);
     if (connexion_prete()) {
-        resultat = PQexecParams(g_connexion, "SELECT pseudo, sel, hash_mdp FROM compte WHERE cle=$1",
+        resultat = PQexecParams(g_connexion,
+                                "SELECT pseudo, sel, hash_mdp FROM compte "
+                                "WHERE lower(pseudo COLLATE \"C\")=$1",
                                 1, NULL, parametres, NULL, NULL, 0);
     }
     if (resultat != NULL && PQresultStatus(resultat) == PGRES_TUPLES_OK) {
@@ -446,10 +448,14 @@ static int inserer_compte(void *contexte_inutilise, const char *cle, const Compt
  
     pthread_mutex_lock(&g_verrou);
     if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
-        if (assurer_utilisateur(compte->pseudo) == PERSISTANCE_OK) {
+        /* Serialize the case-insensitive check and insert without a schema change. */
+        if (executer_sql("LOCK TABLE compte IN SHARE ROW EXCLUSIVE MODE", 0, NULL) == PERSISTANCE_OK &&
+            assurer_utilisateur(compte->pseudo) == PERSISTANCE_OK) {
             /* ON CONFLICT DO NOTHING: 0 inserted row means that the account already exists. */
             PGresult *resultat = PQexecParams(g_connexion,
-                "INSERT INTO compte(cle,pseudo,hash_mdp,sel) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                "INSERT INTO compte(pseudo,hash_mdp,sel) SELECT $2,$3,$4 "
+                "WHERE NOT EXISTS (SELECT 1 FROM compte WHERE lower(pseudo COLLATE \"C\")=$1) "
+                "ON CONFLICT DO NOTHING",
                 4, NULL, parametres, NULL, NULL, 0);
  
             if (PQresultStatus(resultat) == PGRES_COMMAND_OK) {
