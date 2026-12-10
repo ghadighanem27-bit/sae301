@@ -2,7 +2,7 @@
  * @file persistance.c
  * @brief Saves blocks and accounts in PostgreSQL and loads them back 
 */
-#include "include/persistance.h"
+#include "../include/persistance.h"
  
 #include <libpq-fe.h>
 #include <pthread.h>
