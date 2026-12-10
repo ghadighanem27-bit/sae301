@@ -6,6 +6,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "console.h"
+#include "controleur/erreur.h"
+#include "persistance.h"
 #include "serveur.h"
 #include <signal.h>
 #include <stdio.h>
@@ -39,14 +41,59 @@ static int installer_signaux(void)
 }
 
 /*
- * Temporary request handler until the protocol parser (ticket #9) is
- * integrated: every command is answered "ERROR|400|Commande inconnue".
+ * Handles account commands and returns the canonical identity on login.
  */
 static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, const char *ligne)
 {
-    (void)contexte;
-    (void)ligne;
-    serveur_envoyer(serveur, id, SERVEUR_ERREUR_COMMANDE);
+    const ComptesStockage *stockage = contexte;
+    Comptes *sessions = serveur_comptes(serveur);
+    size_t longueur = strcspn(ligne, "|");
+    int inscription = longueur == sizeof "REGISTER" - 1 &&
+                     strncmp(ligne, "REGISTER", longueur) == 0;
+    int connexion = longueur == sizeof "LOGIN" - 1 &&
+                   strncmp(ligne, "LOGIN", longueur) == 0;
+    const char *debut, *separateur;
+    char pseudo[sizeof ((Compte){0}).pseudo];
+    char reponse[sizeof "OK_REGISTER|" + sizeof pseudo - 1];
+    ComptesResultat resultat;
+
+    if (!inscription && !connexion) {
+        serveur_envoyer(serveur, id, SERVEUR_ERREUR_COMMANDE);
+        return;
+    }
+
+    debut = ligne[longueur] == '|' ? ligne + longueur + 1 : NULL;
+    separateur = debut ? strchr(debut, '|') : NULL;
+    if (!separateur || separateur == debut ||
+        (size_t)(separateur - debut) >= sizeof pseudo || strchr(separateur + 1, '|')) {
+        serveur_envoyer(serveur, id, SERVEUR_ERREUR_SYNTAXE);
+        return;
+    }
+
+    size_t taille_pseudo = (size_t)(separateur - debut);
+    memcpy(pseudo, debut, taille_pseudo);
+    pseudo[taille_pseudo] = '\0';
+    if (inscription)
+        resultat = comptes_inscrire(*stockage, pseudo, separateur + 1);
+    else
+        resultat = comptes_authentifier(sessions, id, pseudo, separateur + 1,
+                                         serveur_maintenant());
+
+    if (resultat == COMPTES_EXPIRE) /* The session manager already closed the socket. */
+        return;
+    if (resultat != COMPTES_OK) {
+        serveur_envoyer(serveur, id, comptes_erreur(resultat));
+        return;
+    }
+    if (inscription) {
+        snprintf(reponse, sizeof reponse, "OK_REGISTER|%s", pseudo);
+    } else {
+        if (!comptes_session(sessions, id, pseudo))
+            return;
+        /* Account-only startup has no cards contributing to this value. */
+        snprintf(reponse, sizeof reponse, "OK_LOGIN|%s|0", pseudo);
+    }
+    serveur_envoyer(serveur, id, reponse);
 }
 
 /*
@@ -82,9 +129,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "Usage : %s [port] [adresse_ipv4]\n", argv[0]);
         return 1;
     }
+    if (installer_signaux() != 0) {
+        fprintf(stderr, "Installation des signaux impossible.\n");
+        return 1;
+    }
+    if (persistance_connecter(NULL) != PERSISTANCE_OK)
+        return 1;
+    config.stockage = persistance_stockage_comptes();
+    config.contexte = &config.stockage;
     config.traiter = traiter_requete;
-    if (installer_signaux() != 0 || (serveur = serveur_creer(&config)) == NULL) {
+    if ((serveur = serveur_creer(&config)) == NULL) {
         fprintf(stderr, "Demarrage du serveur impossible.\n");
+        persistance_fermer();
         return 1;
     }
     printf("Serveur en ecoute sur le port %u (%d clients max). Commandes : stop, verify, rebuild\n",
@@ -96,6 +152,7 @@ int main(int argc, char **argv)
     if (console_lancee)
         pthread_join(thread_console, NULL);
     serveur_detruire(serveur);
+    persistance_fermer();
     printf("Serveur arrete, ressources liberees.\n");
     return resultat == 0 ? 0 : 1;
 }

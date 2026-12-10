@@ -1,6 +1,6 @@
 # Makefile for the SAE-301 C server controllers and test suites (Linux Debian).
 # Usage:
-#   make serveur - build the server (needs libssl-dev; -lpq added with persistence)
+#   make serveur - build the server (needs libssl-dev, libpq-dev and pkg-config)
 #   make test    - build and run all controller, network and scenario tests
 #   make clean   - remove generated binaries
 
@@ -12,7 +12,10 @@ SERVER_CFLAGS := -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude
 
 SERVER_BIN := serveur
 SERVER_SRCS := src/main.c src/reseau/serveur.c src/reseau/sessions.c \
-	src/reseau/console.c src/controleur/compte.c
+	src/reseau/console.c src/controleur/compte.c src/controleur/erreur.c \
+	src/persistance.c
+LIBPQ_CFLAGS = $(shell pkg-config --cflags libpq)
+LIBPQ_LIBS = $(shell pkg-config --libs libpq)
 RESEAU_TEST_SRCS := tests/test_reseau.c src/reseau/serveur.c src/reseau/sessions.c \
 	src/reseau/console.c src/controleur/compte.c \
 	tests/support/crypto_simulation.c src/sha256.c
@@ -37,7 +40,7 @@ TEST_BINS := $(VALEURS_BIN) $(BATTLES_BIN) $(LEGITIMATIONS_BIN) $(ERREURS_BIN) $
 all: test
 
 $(SERVER_BIN): $(SERVER_SRCS)
-	$(CC) $(SERVER_CFLAGS) $(PTHREAD_FLAGS) $^ -o $@ -lcrypto
+	$(CC) $(SERVER_CFLAGS) $(PTHREAD_FLAGS) $(LIBPQ_CFLAGS) $^ -o $@ -lcrypto $(LIBPQ_LIBS)
 
 $(RESEAU_BIN): $(RESEAU_TEST_SRCS)
 	$(CC) $(CFLAGS) $(PTHREAD_FLAGS) $^ -o $@

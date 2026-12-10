@@ -70,17 +70,60 @@ Toute la documentation de conception se trouve dans le dossier [`docs/`](./docs)
 
 ## Compilation et lancement
 
-Serveur (Linux Debian, paquet `libssl-dev` requis), depuis `server/` :
+Serveur sous Linux, depuis la racine du dépôt :
 
 ```bash
-make serveur              # compile le binaire ./serveur
-./serveur [port] [ip]     # par défaut : port 8000, toutes les interfaces
-make test                 # toutes les suites de tests du serveur
+sudo apt install -y build-essential pkg-config libssl-dev libpq-dev
+make -C server serveur
+make -C server test
+make -C server/tests test
 ```
 
 Arrêt propre : taper `stop` dans la console du serveur, ou envoyer `SIGINT` (Ctrl+C) / `SIGTERM`. Le serveur ferme sa socket d'écoute, envoie `SERVER_SHUTDOWN` à chaque client, termine les requêtes en cours, joint tous les threads puis libère ses ressources (`docs/socket.md` §6).
 
 Les instructions de lancement du client seront ajoutées avec son code.
+
+### Déployer sur la VM Azure
+
+Le serveur ouvre PostgreSQL au démarrage puis traite `REGISTER` et `LOGIN`.
+Les comptes sont conservés dans la base. Pour démarrer manuellement, renseigner
+`SAE_DB_CONNINFO` et `PGPASSFILE` dans l'environnement, puis lancer
+`./server/serveur 8000 127.0.0.1` pour une connexion via tunnel SSH.
+
+Avec la base `sae_db` et le rôle `sae301` déjà créés, charger le schéma s'il
+n'a pas encore été installé :
+
+```bash
+psql -h 127.0.0.1 -U sae301 -d sae_db -W -v ON_ERROR_STOP=1 -f server/sql/schema.sql
+```
+
+Pour donner au service `sae301` son accès PostgreSQL, créer le fichier
+`/etc/sae301/pgpass` avec `sudoedit`, dans un répertoire protégé :
+
+```bash
+sudo install -d -m 0700 /etc/sae301
+sudoedit /etc/sae301/pgpass
+```
+
+Le fichier contient une ligne `127.0.0.1:5432:sae_db:sae301:MOT_DE_PASSE`.
+Dans le mot de passe, précéder les caractères `:` et `\` d'un `\`.
+Installer ensuite le binaire compilé et le complément de configuration du
+service existant :
+
+```bash
+sudo chmod 0600 /etc/sae301/pgpass
+sudo install -m 0755 server/serveur /usr/local/bin/sae301-serveur
+sudo install -D -m 0644 server/deploy/sae301-postgresql.conf \
+  /etc/systemd/system/sae301.service.d/postgresql.conf
+sudo systemctl daemon-reload
+sudo systemctl restart sae301
+sudo systemctl status sae301 --no-pager
+```
+
+Depuis JavaFX, utiliser l'adresse locale et le port du tunnel SSH. S'inscrire,
+se connecter, redémarrer le service et se reconnecter pour vérifier la
+persistance. Les commandes de cartes et de contexte attendent l'intégration
+du contrôleur métier au serveur réseau.
 
 ## Avancement
 
