@@ -2,7 +2,7 @@
 #define RECOMMANDATION_H
 #include "controleur/carte.h"
 #include "reseau.h"
-#include <openssl/crypto.h>
+#include "controleur/verrous.h"
 
 typedef struct Recommandations Recommandations;
 typedef enum { RECOMMANDER, REPUDIER } RecommandationType;
@@ -40,7 +40,7 @@ typedef int (*RecommandationsEnregistrer)(void *, const RecommandationAction *);
  * @return new recommendation controller, or NULL on invalid input or allocation failure
  */
 Recommandations *recommandations_creer(Comptes *sessions,
-    CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
+    VerrouChaine *verrou_chaine, VerrouEtat *verrou_etat,
     RecommandationsEnregistrer enregistrer, void *contexte);
 /**
  * Frees recommendation entries after all workers have stopped. Borrowed sessions and the lock

@@ -10,8 +10,8 @@ struct Controleur {
     Comptes *sessions;
     ControleurServices services;
     ControleurModules modules;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
     ControleurEtat etat;
     CartesCompteur compteur;
     Carte **cartes;
@@ -107,8 +107,8 @@ Controleur *controleur_creer(Comptes *sessions, ControleurServices services)
     c->services = services;
     /* Hold the chain lock through commit and card publication */
     c->compteur.prochain_id = 1;
-    c->verrou_chaine = CRYPTO_THREAD_lock_new();
-    c->verrou_etat = CRYPTO_THREAD_lock_new();
+    c->verrou_chaine = verrou_chaine_creer();
+    c->verrou_etat = verrou_etat_creer();
     if (c->verrou_chaine && c->verrou_etat) {
         BattlesServices battles = {
             .contexte = c,
@@ -152,9 +152,9 @@ void controleur_detruire(Controleur *c)
         carte_detruire(c->cartes[i]);
     free(c->cartes);
     if (c->verrou_etat)
-        CRYPTO_THREAD_lock_free(c->verrou_etat);
+        verrou_etat_detruire(c->verrou_etat);
     if (c->verrou_chaine)
-        CRYPTO_THREAD_lock_free(c->verrou_chaine);
+        verrou_chaine_detruire(c->verrou_chaine);
     free(c);
 }
 
@@ -209,13 +209,13 @@ static int reserver_carte(Controleur *c)
     if (c->capacite_cartes > SIZE_MAX / sizeof *cartes / 2)
         return 0;
     capacite = c->capacite_cartes ? 2 * c->capacite_cartes : 16;
-    CRYPTO_THREAD_write_lock(c->verrou_etat);
+    verrou_etat_ecrire(c->verrou_etat);
     cartes = realloc(c->cartes, capacite * sizeof *cartes);
     if (cartes) {
         c->cartes = cartes;
         c->capacite_cartes = capacite;
     }
-    CRYPTO_THREAD_unlock(c->verrou_etat);
+    verrou_etat_relacher(c->verrou_etat);
     return cartes != NULL;
 }
 
@@ -358,9 +358,9 @@ Carte *controleur_carte(Controleur *c, uint64_t id)
     Carte *carte;
     if (!controleur_modules(c))
         return NULL;
-    CRYPTO_THREAD_read_lock(c->verrou_etat);
+    verrou_etat_lire(c->verrou_etat);
     carte = chercher_carte(c, id);
-    CRYPTO_THREAD_unlock(c->verrou_etat);
+    verrou_etat_relacher(c->verrou_etat);
     return carte;
 }
 
@@ -385,7 +385,7 @@ CartesResultat controleur_creer_carte(Controleur *c, Connexion connexion,
     *id = 0;
     if (!controleur_modules(c))
         return CARTES_INVALIDES;
-    CRYPTO_THREAD_write_lock(c->verrou_chaine);
+    verrou_chaine_prendre(c->verrou_chaine);
     if (!comptes_session(c->sessions, connexion, pseudo))
         resultat = cartes_traiter_creation(&c->compteur, NULL, commande, taille,
             NULL, NULL, &carte);
@@ -396,12 +396,12 @@ CartesResultat controleur_creer_carte(Controleur *c, Connexion connexion,
             enregistrer, c, &carte);
         if (resultat == CARTES_OK) {
             *id = carte_lire(carte).id;
-            CRYPTO_THREAD_write_lock(c->verrou_etat);
+            verrou_etat_ecrire(c->verrou_etat);
             c->cartes[c->nombre_cartes++] = carte;
-            CRYPTO_THREAD_unlock(c->verrou_etat);
+            verrou_etat_relacher(c->verrou_etat);
         }
     }
-    CRYPTO_THREAD_unlock(c->verrou_chaine);
+    verrou_chaine_relacher(c->verrou_chaine);
     return resultat;
 }
 
@@ -418,9 +418,9 @@ int controleur_lire_cartes(Controleur *c, uint64_t id, ControleurLireCarte lire,
 {
     if (!controleur_modules(c) || !lire)
         return 0;
-    CRYPTO_THREAD_read_lock(c->verrou_etat);
+    verrou_etat_lire(c->verrou_etat);
     int ok = controleur_lire_cartes_verrouillees(c, id, lire, contexte);
-    CRYPTO_THREAD_unlock(c->verrou_etat);
+    verrou_etat_relacher(c->verrou_etat);
     return ok;
 }
 
@@ -450,9 +450,9 @@ int controleur_lire_cartes_verrouillees(Controleur *c, uint64_t id,
 /** Reads a related set of projections without holding the chain or storage lock. */
 int controleur_lire_etat(Controleur *c, int (*operation)(void *), void *contexte)
 {
-    CRYPTO_THREAD_read_lock(c->verrou_etat);
+    verrou_etat_lire(c->verrou_etat);
     int resultat = operation(contexte);
-    CRYPTO_THREAD_unlock(c->verrou_etat);
+    verrou_etat_relacher(c->verrou_etat);
     return resultat;
 }
 
@@ -469,9 +469,9 @@ int controleur_carte_vue_verrouillee(const Controleur *c, uint64_t id, CarteVue 
 /** Serializes a console operation with the writers and battle timer. */
 int controleur_administrer(Controleur *c, int (*operation)(void *), void *contexte)
 {
-    CRYPTO_THREAD_write_lock(c->verrou_chaine);
+    verrou_chaine_prendre(c->verrou_chaine);
     int resultat = operation(contexte);
-    CRYPTO_THREAD_unlock(c->verrou_chaine);
+    verrou_chaine_relacher(c->verrou_chaine);
     return resultat;
 }
 
@@ -488,9 +488,9 @@ int controleur_valeur_utilisateur(Controleur *c, const char *pseudo, size_t *val
     int ok;
     if (!controleur_modules(c))
         return 0;
-    CRYPTO_THREAD_read_lock(c->verrou_etat);
+    verrou_etat_lire(c->verrou_etat);
     ok = valeurs_calculer_utilisateur(c->modules.recommandations,
         (const Carte *const *)c->cartes, c->nombre_cartes, pseudo, valeur);
-    CRYPTO_THREAD_unlock(c->verrou_etat);
+    verrou_etat_relacher(c->verrou_etat);
     return ok;
 }

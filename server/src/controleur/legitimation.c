@@ -12,8 +12,8 @@ typedef struct Entree {
 
 struct Legitimations {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
     LegitimationsEnregistrer enregistrer;
     void *contexte;
     Entree *debut, *fin;
@@ -84,12 +84,12 @@ static int meme_ville(CarteVue a, CarteVue b)
  * @param contexte context passed to the callback
  * @return new legitimation controller, or NULL on invalid input or allocation failure
  */
-Legitimations *legitimations_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine,
-                                   CRYPTO_RWLOCK *verrou_etat,
+Legitimations *legitimations_creer(Comptes *s, VerrouChaine *verrou_chaine,
+                                   VerrouEtat *verrou_etat,
                                    LegitimationsEnregistrer enregistrer, void *contexte)
 {
     Legitimations *l;
-    if (!s || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat)
+    if (!s || !verrou_chaine || !verrou_etat || (const void *)verrou_chaine == verrou_etat)
         return NULL;
     l = calloc(1, sizeof *l);
     if (l) {
@@ -155,9 +155,9 @@ int legitimations_est_legitime(Legitimations *l, const char *pseudo, uint64_t ca
     int resultat;
     if (!l)
         return 0;
-    CRYPTO_THREAD_read_lock(l->verrou_etat);
+    verrou_etat_lire(l->verrou_etat);
     resultat = legitimations_est_legitime_verrouillees(l, pseudo, carte);
-    CRYPTO_THREAD_unlock(l->verrou_etat);
+    verrou_etat_relacher(l->verrou_etat);
     return resultat;
 }
 
@@ -249,7 +249,7 @@ static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Cart
         sceau[0] = 0;
     if (!l)
         return LEGITIMATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(l->verrou_chaine);
+    verrou_chaine_prendre(l->verrou_chaine);
     if (!comptes_session(l->sessions, connexion, auteur)) {
         resultat = LEGITIMATIONS_NON_AUTHENTIFIE;
         goto fin;
@@ -272,13 +272,13 @@ static LegitimationsResultat traiter(Legitimations *l, Connexion connexion, Cart
         resultat = LEGITIMATIONS_STOCKAGE;
         goto fin;
     }
-    CRYPTO_THREAD_write_lock(l->verrou_etat);
+    verrou_etat_ecrire(l->verrou_etat);
     appliquer(l, p);
-    CRYPTO_THREAD_unlock(l->verrou_etat);
+    verrou_etat_relacher(l->verrou_etat);
     if (sceau)
         memcpy(sceau, p->vue.hash, 65);
 fin:
-    CRYPTO_THREAD_unlock(l->verrou_chaine);
+    verrou_chaine_relacher(l->verrou_chaine);
     return resultat;
 }
 
@@ -342,12 +342,12 @@ int legitimations_lire(Legitimations *l, size_t index, LegitimationVue *sortie)
     Entree *p;
     if (!l || !sortie)
         return 0;
-    CRYPTO_THREAD_read_lock(l->verrou_etat);
+    verrou_etat_lire(l->verrou_etat);
     for (p = l->debut; p && index; p = p->suivante)
         --index;
     if (p)
         *sortie = p->vue;
-    CRYPTO_THREAD_unlock(l->verrou_etat);
+    verrou_etat_relacher(l->verrou_etat);
     return p != NULL;
 }
 
@@ -430,7 +430,7 @@ LegitimationsResultat legitimations_rejouer(Legitimations *l, const char *action
     snprintf(canonique, sizeof canonique, "%s|%s|%" PRIu64, nom_type(t), auteur, nombre);
     if (!nombre || strcmp(canonique, action))
         return LEGITIMATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(l->verrou_chaine);
+    verrou_chaine_prendre(l->verrou_chaine);
     if (!carte || carte_lire(carte).id != nombre) {
         resultat = LEGITIMATIONS_CARTE_ABSENTE;
         goto fin;
@@ -448,10 +448,10 @@ LegitimationsResultat legitimations_rejouer(Legitimations *l, const char *action
     strcpy(p->vue.auteur, auteur);
     memcpy(p->vue.hash, hash, 65);
     p->carte = carte;
-    CRYPTO_THREAD_write_lock(l->verrou_etat);
+    verrou_etat_ecrire(l->verrou_etat);
     appliquer(l, p);
-    CRYPTO_THREAD_unlock(l->verrou_etat);
+    verrou_etat_relacher(l->verrou_etat);
 fin:
-    CRYPTO_THREAD_unlock(l->verrou_chaine);
+    verrou_chaine_relacher(l->verrou_chaine);
     return resultat;
 }

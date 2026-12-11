@@ -2,7 +2,7 @@
 #define LEGITIMATION_H
 #include "controleur/carte.h"
 #include "reseau.h"
-#include <openssl/crypto.h>
+#include "controleur/verrous.h"
 
 /* Controller for RM-19 legitimation, RM-20 ownership claims and RM-21 authentication */
 typedef struct Legitimations Legitimations;
@@ -49,8 +49,8 @@ typedef struct {
  * @param contexte context passed to the callback
  * @return new legitimation controller, or NULL on invalid input or allocation failure
  */
-Legitimations *legitimations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
-    CRYPTO_RWLOCK *verrou_etat, LegitimationsEnregistrer enregistrer, void *contexte);
+Legitimations *legitimations_creer(Comptes *sessions, VerrouChaine *verrou_chaine,
+    VerrouEtat *verrou_etat, LegitimationsEnregistrer enregistrer, void *contexte);
 /**
  * Frees the action history after all workers have stopped. The caller owns the borrowed cards,
  * sessions and locks

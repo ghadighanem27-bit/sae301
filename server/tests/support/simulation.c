@@ -206,9 +206,9 @@ CartesResultat creer(Simulation *s, const char *commande)
     r = cartes_traiter_creation(&s->compteur, auteur, commande, strlen(commande),
         enregistrer_battle, s, &nouvelle);
     if (r == CARTES_OK) {
-        CRYPTO_THREAD_write_lock(s->verrou);
+        verrou_etat_ecrire(s->verrou);
         s->cartes[s->nombre_cartes++] = nouvelle;
-        CRYPTO_THREAD_unlock(s->verrou);
+        verrou_etat_relacher(s->verrou);
     }
     return r;
 }
@@ -221,7 +221,7 @@ void etat_cartes(Simulation *s, char texte[65])
     unsigned char hash[32];
     char nombres[160];
     sha256_init(&sha);
-    CRYPTO_THREAD_read_lock(s->verrou);
+    verrou_etat_lire(s->verrou);
     snprintf(nombres, sizeof nombres, "%zu|%" PRIu64, s->nombre_cartes, s->compteur.prochain_id);
     sha256_update(&sha, (const unsigned char *)nombres, strlen(nombres) + 1);
     for (i = 0; i < s->nombre_cartes; ++i) {
@@ -236,7 +236,7 @@ void etat_cartes(Simulation *s, char texte[65])
         for (j = 0; j < sizeof champs / sizeof *champs; ++j)
             sha256_update(&sha, (const unsigned char *)champs[j], strlen(champs[j]) + 1);
     }
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     sha256_final(&sha, hash);
     for (i = 0; i < 32; ++i) snprintf(texte + 2 * i, 3, "%02x", hash[i]);
 }
@@ -333,9 +333,9 @@ size_t valeur_utilisateur(Simulation *s, const char *pseudo)
     const Carte *cartes[NB_CARTES + MAX_BLOCS];
     size_t i, valeur = 0;
     for (i = 0; i < s->nombre_cartes; ++i) cartes[i] = s->cartes[i];
-    CRYPTO_THREAD_read_lock(s->verrou);
+    verrou_etat_lire(s->verrou);
     valeurs_calculer_utilisateur(s->recommandations, cartes, s->nombre_cartes, pseudo, &valeur);
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     return valeur;
 }
 

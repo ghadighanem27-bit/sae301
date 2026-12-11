@@ -27,8 +27,8 @@ typedef struct {
     int64_t heure;
     size_t nombre;
     Entree journal[MAX_BLOCS];
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou;
     Recommandations *recommandations;
     Battles *battles;
     Legitimations *legitimations;

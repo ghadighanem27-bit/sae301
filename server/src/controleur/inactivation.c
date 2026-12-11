@@ -6,8 +6,8 @@
 
 struct Inactivations {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
     Legitimations *legitimations;
     CartesEnregistrer enregistrer;
     void *contexte;
@@ -24,12 +24,12 @@ struct Inactivations {
  * @param contexte context passed to the callback
  * @return new status controller, or NULL on invalid input or allocation failure
  */
-Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
-                                   CRYPTO_RWLOCK *verrou_etat, Legitimations *legitimations,
+Inactivations *inactivations_creer(Comptes *sessions, VerrouChaine *verrou_chaine,
+                                   VerrouEtat *verrou_etat, Legitimations *legitimations,
                                    CartesEnregistrer enregistrer, void *contexte)
 {
     Inactivations *i;
-    if (!sessions || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat ||
+    if (!sessions || !verrou_chaine || !verrou_etat || (const void *)verrou_chaine == verrou_etat ||
         !legitimations)
         return NULL;
     i = malloc(sizeof *i);
@@ -130,7 +130,7 @@ static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Cart
     InactivationsResultat resultat;
     if (!i)
         return INACTIVATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(i->verrou_chaine);
+    verrou_chaine_prendre(i->verrou_chaine);
     if (!comptes_session(i->sessions, connexion, auteur)) {
         resultat = INACTIVATIONS_NON_AUTHENTIFIE;
         goto fin;
@@ -144,11 +144,11 @@ static InactivationsResultat traiter(Inactivations *i, Connexion connexion, Cart
         resultat = INACTIVATIONS_STOCKAGE;
         goto fin;
     }
-    CRYPTO_THREAD_write_lock(i->verrou_etat);
+    verrou_etat_ecrire(i->verrou_etat);
     appliquer(carte, cible);
-    CRYPTO_THREAD_unlock(i->verrou_etat);
+    verrou_etat_relacher(i->verrou_etat);
 fin:
-    CRYPTO_THREAD_unlock(i->verrou_chaine);
+    verrou_chaine_relacher(i->verrou_chaine);
     return resultat;
 }
 
@@ -222,18 +222,18 @@ InactivationsResultat inactivations_rejouer(Inactivations *i, const char *action
     snprintf(canonique, sizeof canonique, "%s|%s|%" PRIu64, nom_action(cible), auteur, identifiant);
     if (!identifiant || strcmp(canonique, action))
         return INACTIVATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(i->verrou_chaine);
+    verrou_chaine_prendre(i->verrou_chaine);
     if (!carte || carte_lire(carte).id != identifiant) {
         resultat = INACTIVATIONS_CARTE_ABSENTE;
         goto fin;
     }
     resultat = valider(i, auteur, carte, cible);
     if (resultat == INACTIVATIONS_OK) {
-        CRYPTO_THREAD_write_lock(i->verrou_etat);
+        verrou_etat_ecrire(i->verrou_etat);
         appliquer(carte, cible);
-        CRYPTO_THREAD_unlock(i->verrou_etat);
+        verrou_etat_relacher(i->verrou_etat);
     }
 fin:
-    CRYPTO_THREAD_unlock(i->verrou_chaine);
+    verrou_chaine_relacher(i->verrou_chaine);
     return resultat;
 }

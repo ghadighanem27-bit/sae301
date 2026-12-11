@@ -7,6 +7,9 @@
  
 #include "blockchain.h"
 #include "controleur/compte.h"
+
+/* Access PostgreSQL from the startup/shutdown thread or while holding the
+ * controller's chain lock. Account-cache lookups use their own synchronization. */
  
 /**All functions that can fail return either DB_OK or DB_ERR.
 This is more readable than writing 0 and -1 everywhere.*/

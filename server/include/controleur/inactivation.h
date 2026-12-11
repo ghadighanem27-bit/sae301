@@ -33,8 +33,8 @@ typedef enum {
  * @param contexte context passed to the callback
  * @return new status controller, or NULL on invalid input or allocation failure
  */
-Inactivations *inactivations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
-                                   CRYPTO_RWLOCK *verrou_etat, Legitimations *legitimations,
+Inactivations *inactivations_creer(Comptes *sessions, VerrouChaine *verrou_chaine,
+                                   VerrouEtat *verrou_etat, Legitimations *legitimations,
                                    CartesEnregistrer enregistrer, void *contexte);
 /**
  * Frees the status controller after workers stop and before freeing its borrowed dependencies

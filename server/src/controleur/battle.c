@@ -31,8 +31,8 @@ typedef struct Battle {
 
 struct Battles {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
     Recommandations *recommandations;
     BattlesServices services;
     Battle *liste;
@@ -239,11 +239,11 @@ static size_t appliquer_resultat(Battles *b, Battle *p, BattleFin fin, uint64_t 
  * @param services clock, persistence and notification callbacks
  * @return new battle controller, or NULL on invalid input or allocation failure
  */
-Battles *battles_creer(Comptes *s, CRYPTO_RWLOCK *verrou_chaine, CRYPTO_RWLOCK *verrou_etat,
+Battles *battles_creer(Comptes *s, VerrouChaine *verrou_chaine, VerrouEtat *verrou_etat,
                        Recommandations *r, BattlesServices services)
 {
     Battles *b;
-    if (!s || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat || !r)
+    if (!s || !verrou_chaine || !verrou_etat || (const void *)verrou_chaine == verrou_etat || !r)
         return NULL;
     b = calloc(1, sizeof *b);
     if (b) {
@@ -273,12 +273,12 @@ int battles_parametrer(Battles *b, unsigned duree, unsigned limite)
 {
     if (!b || !duree)
         return 0;
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_chaine_prendre(b->verrou_chaine);
+    verrou_etat_ecrire(b->verrou_etat);
     b->duree = duree;
     b->limite = limite;
-    CRYPTO_THREAD_unlock(b->verrou_etat);
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_etat_relacher(b->verrou_etat);
+    verrou_chaine_relacher(b->verrou_chaine);
     return 1;
 }
 
@@ -293,11 +293,11 @@ int battles_parametrer_retry(Battles *b, unsigned delai_retry_bdd)
 {
     if (!b || !delai_retry_bdd)
         return 0;
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_chaine_prendre(b->verrou_chaine);
+    verrou_etat_ecrire(b->verrou_etat);
     b->delai_retry_bdd = delai_retry_bdd;
-    CRYPTO_THREAD_unlock(b->verrou_etat);
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_etat_relacher(b->verrou_etat);
+    verrou_chaine_relacher(b->verrou_chaine);
     return 1;
 }
 
@@ -410,7 +410,7 @@ BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a,
     if (!b || !id)
         return BATTLES_INVALIDES;
     *id = 0;
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    verrou_chaine_prendre(b->verrou_chaine);
     if (!comptes_session(b->sessions, connexion, auteur)) {
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
@@ -434,13 +434,13 @@ BattlesResultat battles_lancer_detail(Battles *b, Connexion connexion, Carte *a,
     }
     preparer_notification(p, autre);
     id_lance = p->vue.id;
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_etat_ecrire(b->verrou_etat);
     ouvrir(b, p);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     *id = id_lance;
     r = BATTLES_OK;
 fin:
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_chaine_relacher(b->verrou_chaine);
     if (r == BATTLES_OK && b->services.informer)
         b->services.informer(b->services.contexte, autre, id_lance);
     return r;
@@ -523,7 +523,7 @@ BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t i
     BattlesResultat r;
     if (!b)
         return BATTLES_INVALIDES;
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    verrou_chaine_prendre(b->verrou_chaine);
     if (!comptes_session(b->sessions, connexion, auteur)) {
         r = BATTLES_NON_AUTHENTIFIE;
         goto fin;
@@ -567,12 +567,12 @@ BattlesResultat battles_voter_detail(Battles *b, Connexion connexion, uint64_t i
         r = BATTLES_STOCKAGE;
         goto fin;
     }
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_etat_ecrire(b->verrou_etat);
     ajouter_vote(p, v);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     r = BATTLES_OK;
 fin:
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_chaine_relacher(b->verrou_chaine);
     return r;
 }
 
@@ -630,9 +630,9 @@ static BattlesResultat relancer(Battles *b, Battle *p, FileNotifications *notifs
         free(suite);
         return BATTLES_STOCKAGE;
     }
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_etat_ecrire(b->verrou_etat);
     ouvrir(b, suite);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     if (n)
         enfiler_notification(notifs, n);
     return BATTLES_OK;
@@ -702,14 +702,14 @@ static BattlesResultat terminer(Battles *b, Battle *p, FileNotifications *notifs
         }
         return BATTLES_STOCKAGE;
     }
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_etat_ecrire(b->verrou_etat);
     if (n) {
         n->nb_transferts = appliquer_resultat(b, p, fin, gagnante, n->transferts, capacite);
         remplir_vue(p, &n->vue);
     } else {
         appliquer_resultat(b, p, fin, gagnante, NULL, 0);
     }
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     if (n)
         enfiler_notification(notifs, n);
     return fin == BATTLE_EGALITE ? relancer(b, p, notifs) : BATTLES_OK;
@@ -731,12 +731,12 @@ BattlesResultat battles_expirer(Battles *b)
     int64_t date;
     if (!b)
         return BATTLES_INVALIDES;
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    verrou_chaine_prendre(b->verrou_chaine);
     if (b->services.entretien_periodique)
         b->services.entretien_periodique();
     date = maintenant(b);
     if (b->prochain_essai_bdd && date < b->prochain_essai_bdd) {
-        CRYPTO_THREAD_unlock(b->verrou_chaine);
+        verrou_chaine_relacher(b->verrou_chaine);
         return BATTLES_STOCKAGE;
     }
     for (p = b->liste; p; p = p->suivante) {
@@ -755,7 +755,7 @@ BattlesResultat battles_expirer(Battles *b)
     } else if (r == BATTLES_OK) {
         b->prochain_essai_bdd = 0;
     }
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_chaine_relacher(b->verrou_chaine);
     diffuser_notifications(b, &notifs);
     return r;
 }
@@ -774,11 +774,11 @@ int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
     Battle *p;
     if (!b || !vue)
         return 0;
-    CRYPTO_THREAD_read_lock(b->verrou_etat);
+    verrou_etat_lire(b->verrou_etat);
     p = chercher(b, id);
     if (p)
         remplir_vue(p, vue);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     return p != NULL;
 }
 
@@ -794,9 +794,9 @@ size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
 {
     if (!b)
         return 0;
-    CRYPTO_THREAD_read_lock(b->verrou_etat);
+    verrou_etat_lire(b->verrou_etat);
     size_t n = battles_lister_verrouillees(b, sortie, capacite);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     return n;
 }
 
@@ -826,9 +826,9 @@ size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sorti
 {
     if (!b || !comptes_pseudo_valide(pseudo))
         return 0;
-    CRYPTO_THREAD_read_lock(b->verrou_etat);
+    verrou_etat_lire(b->verrou_etat);
     size_t n = battles_lister_votes_verrouilles(b, pseudo, sortie, capacite);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
     return n;
 }
 
@@ -1018,11 +1018,11 @@ BattlesResultat battles_rejouer(Battles *b, const char *bloc, Carte *a, Carte *d
             *p = 0;
             c[n++] = p + 1;
         }
-    CRYPTO_THREAD_write_lock(b->verrou_chaine);
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_chaine_prendre(b->verrou_chaine);
+    verrou_etat_ecrire(b->verrou_etat);
     r = rejouer(b, c, n, a, d);
-    CRYPTO_THREAD_unlock(b->verrou_etat);
-    CRYPTO_THREAD_unlock(b->verrou_chaine);
+    verrou_etat_relacher(b->verrou_etat);
+    verrou_chaine_relacher(b->verrou_chaine);
     return r;
 }
 
@@ -1041,9 +1041,9 @@ static void *temporiser(void *contexte)
     Battles *b = contexte;
     for (;;) {
         int arret;
-        CRYPTO_THREAD_read_lock(b->verrou_etat);
+        verrou_etat_lire(b->verrou_etat);
         arret = b->arret;
-        CRYPTO_THREAD_unlock(b->verrou_etat);
+        verrou_etat_relacher(b->verrou_etat);
         if (arret)
             break;
         battles_expirer(b);
@@ -1096,9 +1096,9 @@ void battles_arreter_timer(Battles *b)
 {
     if (!b || !b->timer_actif)
         return;
-    CRYPTO_THREAD_write_lock(b->verrou_etat);
+    verrou_etat_ecrire(b->verrou_etat);
     b->arret = 1;
-    CRYPTO_THREAD_unlock(b->verrou_etat);
+    verrou_etat_relacher(b->verrou_etat);
 #ifdef _WIN32
     WaitForSingleObject(b->thread, INFINITE);
     CloseHandle(b->thread);

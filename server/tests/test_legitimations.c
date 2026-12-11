@@ -15,8 +15,8 @@ typedef struct {
 } Stockage;
 typedef struct {
     int sessions;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou;
     Stockage stockage;
     Legitimations *legitimations;
     Recommandations *recommandations;
@@ -56,8 +56,8 @@ static void ouvrir(Test *t)
     };
     unsigned i;
     memset(t, 0, sizeof *t);
-    t->verrou_chaine = CRYPTO_THREAD_lock_new();
-    t->verrou = CRYPTO_THREAD_lock_new();
+    t->verrou_chaine = verrou_chaine_creer();
+    t->verrou = verrou_etat_creer();
     t->legitimations = legitimations_creer((Comptes *)&t->sessions, t->verrou_chaine, t->verrou,
         enregistrer, &t->stockage);
     t->stockage.legitimations = t->legitimations;
@@ -76,22 +76,22 @@ static void fermer(Test *t)
     unsigned i;
     legitimations_detruire(t->legitimations); recommandations_detruire(t->recommandations);
     for (i = 0; i < 6; ++i) carte_detruire(t->cartes[i]);
-    CRYPTO_THREAD_lock_free(t->verrou);
-    CRYPTO_THREAD_lock_free(t->verrou_chaine);
+    verrou_etat_detruire(t->verrou);
+    verrou_chaine_detruire(t->verrou_chaine);
 }
 /* Apply a card-status fixture under the shared lock. */
 static void statut(Test *t, unsigned i, CarteStatut s)
 {
-    CRYPTO_THREAD_write_lock(t->verrou);
+    verrou_etat_ecrire(t->verrou);
     assert(carte_appliquer_statut(t->cartes[i], s));
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
 }
 /* Set a battle-reservation fixture under the shared lock. */
 static void battle(Test *t, int reservee)
 {
-    CRYPTO_THREAD_write_lock(t->verrou);
+    verrou_etat_ecrire(t->verrou);
     carte_reserver_battle(t->cartes[0], reservee);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
 }
 /* Check authorization, city normalization, duplicate cards and archived limits. */
 static void test_legitimation(void)
@@ -178,11 +178,11 @@ static void test_transfert_badge(void)
     VERIFIER(!strcmp(carte_lire(t.cartes[0]).createur, "alice"));
     VERIFIER(!strcmp(t.stockage.actions[t.stockage.nombre - 1], "REVENDICATION|bruno|1"));
     VERIFIER(carte_lire(t.cartes[0]).verifiee && recommandations_actives(t.recommandations, 1) == 1);
-    CRYPTO_THREAD_read_lock(t.verrou);
+    verrou_etat_lire(t.verrou);
     VERIFIER(valeurs_calculer_carte(t.recommandations, t.cartes[0], &valeur) && valeur == 1);
     VERIFIER(valeurs_apres_changement_proprietaire(t.recommandations, cartes,
         6, "alice", "bruno", &ancien, &nouveau) && ancien == 0 && nouveau == 1);
-    CRYPTO_THREAD_unlock(t.verrou);
+    verrou_etat_relacher(t.verrou);
     VERIFIER(legitimations_est_legitime(t.legitimations, "alice", 1));
     VERIFIER(legitimations_est_legitime(t.legitimations, "bruno", 1));
     VERIFIER(legitimations_revendiquer(t.legitimations, 1, t.cartes[0]) == LEGITIMATIONS_OK);

@@ -101,10 +101,10 @@ int scenario_cartes(Simulation *s, Bilan *bilan)
         VERIFIER(active_ok, "ACTIVE : actions autorisees, sauf reactiver une carte deja active");
         VERIFIER(inactive_ok, "INACTIVE : seules repudiation et reactivation autorisees");
         VERIFIER(archive_ok, "ARCHIVEE : aucune action autorisee");
-        CRYPTO_THREAD_write_lock(s->verrou);
+        verrou_etat_ecrire(s->verrou);
         carte_appliquer_statut(carte(s, 7), ARCHIVEE);
         i = !carte_appliquer_statut(carte(s, 7), ACTIVE) && !carte_appliquer_statut(carte(s, 7), INACTIVE);
-        CRYPTO_THREAD_unlock(s->verrou);
+        verrou_etat_relacher(s->verrou);
         VERIFIER(i, "Archivage definitif : retour ACTIVE ou INACTIVE refuse");
         puts("[INFO] Les six cartes de depart, dont l'inactive, restent affichables par cartes.");
     }
@@ -186,16 +186,16 @@ int scenario_recommandations(Simulation *s, Bilan *bilan)
         recommandations_actives(s->recommandations, 3) == 2, "RM-12 : deux auteurs distincts donnent une valeur de 2");
     VERIFIER(valeur_utilisateur(s, "alice") == 3 && valeur_utilisateur(s, "bruno") == 2 &&
         valeur_utilisateur(s, "chloe") == 0, "RM-13 : somme des cartes possedees, recommandations donnees exclues");
-    CRYPTO_THREAD_write_lock(s->verrou);
+    verrou_etat_ecrire(s->verrou);
     carte_appliquer_statut(carte(s, 3), INACTIVE);
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     VERIFIER(valeur_utilisateur(s, "ALICE") == 3, "Carte inactive : valeur conservee dans le total du proprietaire");
     VERIFIER(recommandations_repudier(s->recommandations, 3, carte(s, 3)) == RECOMMANDATIONS_OK &&
         recommandations_actives(s->recommandations, 3) == 1 && valeur_utilisateur(s, "alice") == 2,
         "RM-11/12/13 : repudiation sur INACTIVE autorisee, valeurs immediatement recalculees");
-    CRYPTO_THREAD_write_lock(s->verrou);
+    verrou_etat_ecrire(s->verrou);
     carte_appliquer_statut(carte(s, 3), ACTIVE);
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     VERIFIER(legitimations_legitimer(s->legitimations, 2, carte(s, 3)) == LEGITIMATIONS_OK &&
         legitimations_revendiquer(s->legitimations, 2, carte(s, 3)) == LEGITIMATIONS_OK &&
         valeur_utilisateur(s, "alice") == 1 && valeur_utilisateur(s, "bruno") == 3 &&

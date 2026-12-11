@@ -5,8 +5,8 @@
 
 typedef struct {
     int session;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou;
     Recommandations *recommandations;
     Carte *a, *b, *c;
     const Carte *cartes[4];
@@ -32,8 +32,8 @@ static void ouvrir(Test *t)
     CartesCompteur compteur = {1, NULL, NULL};
     CarteChamps champs = {"Titre", "Nice", "France", "Description", "", ""};
     memset(t, 0, sizeof *t);
-    t->verrou_chaine = CRYPTO_THREAD_lock_new();
-    t->verrou = CRYPTO_THREAD_lock_new();
+    t->verrou_chaine = verrou_chaine_creer();
+    t->verrou = verrou_etat_creer();
     t->recommandations = recommandations_creer((Comptes *)&t->session, t->verrou_chaine,
         t->verrou, enregistrer_recommandation, t);
     assert(t->verrou_chaine && t->verrou && t->recommandations);
@@ -49,8 +49,8 @@ static void fermer(Test *t)
 {
     recommandations_detruire(t->recommandations);
     carte_detruire(t->a); carte_detruire(t->b); carte_detruire(t->c);
-    CRYPTO_THREAD_lock_free(t->verrou);
-    CRYPTO_THREAD_lock_free(t->verrou_chaine);
+    verrou_etat_detruire(t->verrou);
+    verrou_chaine_detruire(t->verrou_chaine);
 }
 
 /* Report one completed behavior check. */
@@ -61,19 +61,19 @@ static void valider(Test *t, const char *nom)
 static void verifier_carte(Test *t, const Carte *carte, size_t attendu)
 {
     size_t valeur;
-    CRYPTO_THREAD_read_lock(t->verrou);
+    verrou_etat_lire(t->verrou);
     assert(valeurs_recalculer_carte(t->recommandations, carte, &valeur) && valeur == attendu);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
 }
 
 /* Read an owner value, including the deliberately duplicated card. */
 static void verifier_utilisateur(Test *t, const char *pseudo, size_t attendu)
 {
     size_t valeur;
-    CRYPTO_THREAD_read_lock(t->verrou);
+    verrou_etat_lire(t->verrou);
     assert(valeurs_calculer_utilisateur(t->recommandations, t->cartes, 4, pseudo, &valeur));
     assert(valeur == attendu);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
 }
 
 /* Check distinct authors, inactive history and repudiation without double counting. */
@@ -93,9 +93,9 @@ static void test_recommandations(Test *t)
     verifier_carte(t, t->a, 2); valider(t, "repudiation");
     assert(recommandations_recommander(r, 1, t->a) == RECOMMANDATIONS_OK);
     verifier_carte(t, t->a, 3); valider(t, "nouvelle recommandation apres repudiation");
-    CRYPTO_THREAD_write_lock(t->verrou);
+    verrou_etat_ecrire(t->verrou);
     assert(carte_appliquer_statut(t->a, INACTIVE));
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
     verifier_carte(t, t->a, 3); valider(t, "carte inactive");
 }
 
@@ -110,12 +110,12 @@ static void test_proprietaires(Test *t)
     valider(t, "somme cartes actives et inactives avec carte dupliquee");
     verifier_utilisateur(t, "chloe", 0);
     valider(t, "aucune carte et recommandations donnees sans contribution");
-    CRYPTO_THREAD_write_lock(t->verrou);
+    verrou_etat_ecrire(t->verrou);
     assert(carte_appliquer_proprietaire(t->a, "bruno"));
     assert(!strcmp(carte_lire(t->a).createur, "alice"));
     assert(valeurs_apres_changement_proprietaire(r, t->cartes, 4, "alice", "bruno", &ancien, &nouveau));
     assert(ancien == 1 && nouveau == 4);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
     valider(t, "proprietaire courant distinct du createur");
 }
 
@@ -125,11 +125,11 @@ static void test_archivage(Test *t)
     size_t perdante, gagnante;
     Recommandations *r = t->recommandations;
     assert(recommandations_restaurer(r, "alice", 2, 1) == RECOMMANDATIONS_OK);
-    CRYPTO_THREAD_write_lock(t->verrou);
+    verrou_etat_ecrire(t->verrou);
     assert(carte_appliquer_statut(t->a, ARCHIVEE));
     assert(valeurs_apres_battle(r, t->a, t->b, &perdante, &gagnante));
     assert(perdante == 0 && gagnante == 2);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
     valider(t, "recalcul apres resultat RM-17 fourni");
     assert(recommandations_actives(r, 1) == 3);
     verifier_carte(t, t->a, 0); valider(t, "carte archivee avec historique actif");
@@ -143,13 +143,13 @@ static void test_archivage(Test *t)
 static void test_erreurs(Test *t)
 {
     size_t x, y;
-    CRYPTO_THREAD_read_lock(t->verrou);
+    verrou_etat_lire(t->verrou);
     assert(valeurs_calculer_utilisateur(t->recommandations, NULL, 0, "alice", &x) && x == 0);
     x = 99;
     assert(!valeurs_calculer_carte(NULL, t->a, &x) && x == 99);
     assert(!valeurs_calculer_utilisateur(t->recommandations, t->cartes, 4, "?", &x) && x == 99);
     assert(!valeurs_apres_battle(t->recommandations, t->a, NULL, &x, &y) && x == 99);
-    CRYPTO_THREAD_unlock(t->verrou);
+    verrou_etat_relacher(t->verrou);
     valider(t, "collection vide et erreurs sans sortie partielle");
 }
 

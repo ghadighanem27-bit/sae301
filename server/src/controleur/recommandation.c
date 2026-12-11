@@ -15,8 +15,8 @@ typedef struct Recommandation {
 
 struct Recommandations {
     Comptes *sessions;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
     RecommandationsEnregistrer enregistrer;
     void *contexte;
     Recommandation *liste;
@@ -33,12 +33,12 @@ struct Recommandations {
  * @param contexte context passed to the callback
  * @return new recommendation controller, or NULL on invalid input or allocation failure
  */
-Recommandations *recommandations_creer(Comptes *sessions, CRYPTO_RWLOCK *verrou_chaine,
-                                       CRYPTO_RWLOCK *verrou_etat,
+Recommandations *recommandations_creer(Comptes *sessions, VerrouChaine *verrou_chaine,
+                                       VerrouEtat *verrou_etat,
                                        RecommandationsEnregistrer enregistrer, void *contexte)
 {
     Recommandations *r;
-    if (!sessions || !verrou_chaine || !verrou_etat || verrou_chaine == verrou_etat)
+    if (!sessions || !verrou_chaine || !verrou_etat || (const void *)verrou_chaine == verrou_etat)
         return NULL;
     r = calloc(1, sizeof *r);
     if (r) {
@@ -168,13 +168,13 @@ static RecommandationsResultat appliquer(Recommandations *r, RecommandationActio
         free(nouvelle);
         return RECOMMANDATIONS_ENREGISTREMENT_ECHOUE;
     }
-    CRYPTO_THREAD_write_lock(r->verrou_etat);
+    verrou_etat_ecrire(r->verrou_etat);
     if (nouvelle) {
         nouvelle->suivante = r->liste;
         r->liste = nouvelle;
     } else
         existante->active = 0;
-    CRYPTO_THREAD_unlock(r->verrou_etat);
+    verrou_etat_relacher(r->verrou_etat);
     return RECOMMANDATIONS_OK;
 }
 
@@ -194,7 +194,7 @@ RecommandationsResultat recommandations_traiter(Recommandations *r, Connexion co
     RecommandationsResultat resultat;
     if (!r)
         return RECOMMANDATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(r->verrou_chaine);
+    verrou_chaine_prendre(r->verrou_chaine);
     if (!comptes_session(r->sessions, connexion, action.auteur))
         resultat = RECOMMANDATIONS_NON_AUTHENTIFIE;
     else if (type != RECOMMANDER && type != REPUDIER)
@@ -203,7 +203,7 @@ RecommandationsResultat recommandations_traiter(Recommandations *r, Connexion co
         action.type = type;
         resultat = appliquer(r, &action, carte, 1);
     }
-    CRYPTO_THREAD_unlock(r->verrou_chaine);
+    verrou_chaine_relacher(r->verrou_chaine);
     return resultat;
 }
 
@@ -288,10 +288,10 @@ RecommandationsResultat recommandations_rejouer(Recommandations *r,
         return RECOMMANDATIONS_INVALIDES;
     if (!carte)
         return RECOMMANDATIONS_CARTE_ABSENTE;
-    CRYPTO_THREAD_write_lock(r->verrou_chaine);
+    verrou_chaine_prendre(r->verrou_chaine);
     resultat = carte_lire(carte).id == action.carte_id
         ? appliquer(r, &action, carte, 0) : RECOMMANDATIONS_INVALIDES;
-    CRYPTO_THREAD_unlock(r->verrou_chaine);
+    verrou_chaine_relacher(r->verrou_chaine);
     return resultat;
 }
 
@@ -333,9 +333,9 @@ size_t recommandations_actives(Recommandations *r, uint64_t id)
     size_t n;
     if (!r)
         return 0;
-    CRYPTO_THREAD_read_lock(r->verrou_etat);
+    verrou_etat_lire(r->verrou_etat);
     n = recommandations_actives_verrouillees(r, id);
-    CRYPTO_THREAD_unlock(r->verrou_etat);
+    verrou_etat_relacher(r->verrou_etat);
     return n;
 }
 
@@ -351,9 +351,9 @@ size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, siz
 {
     if (!r)
         return 0;
-    CRYPTO_THREAD_read_lock(r->verrou_etat);
+    verrou_etat_lire(r->verrou_etat);
     size_t n = recommandations_lister_verrouillees(r, sortie, capacite);
-    CRYPTO_THREAD_unlock(r->verrou_etat);
+    verrou_etat_relacher(r->verrou_etat);
     return n;
 }
 
@@ -450,23 +450,23 @@ RecommandationsResultat recommandations_restaurer(Recommandations *r, const char
     Recommandation *p;
     if (!r || !id || !comptes_pseudo_valide(auteur))
         return RECOMMANDATIONS_INVALIDES;
-    CRYPTO_THREAD_write_lock(r->verrou_chaine);
+    verrou_chaine_prendre(r->verrou_chaine);
     if (est_active && active(r, auteur, id)) {
-        CRYPTO_THREAD_unlock(r->verrou_chaine);
+        verrou_chaine_relacher(r->verrou_chaine);
         return RECOMMANDATIONS_DEJA_ACTIVE;
     }
     p = calloc(1, sizeof *p);
     if (!p) {
-        CRYPTO_THREAD_unlock(r->verrou_chaine);
+        verrou_chaine_relacher(r->verrou_chaine);
         return RECOMMANDATIONS_MEMOIRE;
     }
     strcpy(p->auteur, auteur);
     p->carte_id = id;
     p->active = !!est_active;
-    CRYPTO_THREAD_write_lock(r->verrou_etat);
+    verrou_etat_ecrire(r->verrou_etat);
     p->suivante = r->liste;
     r->liste = p;
-    CRYPTO_THREAD_unlock(r->verrou_etat);
-    CRYPTO_THREAD_unlock(r->verrou_chaine);
+    verrou_etat_relacher(r->verrou_etat);
+    verrou_chaine_relacher(r->verrou_chaine);
     return RECOMMANDATIONS_OK;
 }

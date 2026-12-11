@@ -19,7 +19,7 @@ typedef struct {
     unsigned nombre, notifications, fins;
     char blocs[100][256];
     Battles *battles;
-    CRYPTO_RWLOCK *verrou_chaine;
+    VerrouChaine *verrou_chaine;
     BattleVue derniere_fin;
     RecommandationTransfert derniers_transferts[16];
     size_t nb_derniers_transferts;
@@ -44,8 +44,8 @@ static void informer(void *ctx, const char *pseudo, uint64_t id)
     BattleVue v;
     assert(pseudo && id);
     if (s->verrou_chaine) {
-        CRYPTO_THREAD_write_lock(s->verrou_chaine);
-        CRYPTO_THREAD_unlock(s->verrou_chaine);
+        verrou_chaine_prendre(s->verrou_chaine);
+        verrou_chaine_relacher(s->verrou_chaine);
     }
     if (s->battles)
         assert(battles_lire(s->battles, id, &v));
@@ -58,8 +58,8 @@ static void informer_fin(void *ctx, const BattleVue *battle,
     Stockage *s = ctx;
     assert(battle);
     if (s->verrou_chaine) {
-        CRYPTO_THREAD_write_lock(s->verrou_chaine);
-        CRYPTO_THREAD_unlock(s->verrou_chaine);
+        verrou_chaine_prendre(s->verrou_chaine);
+        verrou_chaine_relacher(s->verrou_chaine);
     }
     s->derniere_fin = *battle;
     s->nb_derniers_transferts = nb_transferts;
@@ -76,8 +76,8 @@ static int enregistrer_recommandation(void *ctx, const RecommandationAction *a)
 typedef struct {
     int sessions;
     Stockage stockage;
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou;
     Recommandations *r;
     Battles *b;
     Carte *a, *c, *autre, *meme;
@@ -89,8 +89,8 @@ static void ouvrir_test(Test *t)
     CarteChamps champs = {"Titre", "Nice", "  FRANCE  ", "Description", "", ""};
     BattlesServices services = {0};
     memset(t, 0, sizeof *t); t->stockage.date = 100;
-    t->verrou_chaine = CRYPTO_THREAD_lock_new();
-    t->verrou = CRYPTO_THREAD_lock_new();
+    t->verrou_chaine = verrou_chaine_creer();
+    t->verrou = verrou_etat_creer();
     t->stockage.verrou_chaine = t->verrou_chaine;
     t->r = recommandations_creer((Comptes *)&t->sessions, t->verrou_chaine, t->verrou,
         enregistrer_recommandation, NULL);
@@ -113,8 +113,8 @@ static void fermer_test(Test *t)
 {
     battles_detruire(t->b); recommandations_detruire(t->r);
     carte_detruire(t->a); carte_detruire(t->c); carte_detruire(t->autre); carte_detruire(t->meme);
-    CRYPTO_THREAD_lock_free(t->verrou);
-    CRYPTO_THREAD_lock_free(t->verrou_chaine);
+    verrou_etat_detruire(t->verrou);
+    verrou_chaine_detruire(t->verrou_chaine);
 }
 static uint64_t lancer(Test *t)
 {
@@ -397,9 +397,9 @@ static void test_timer(void)
     ouvrir_test(&t); lancer(&t);
     assert(battles_demarrer_timer(t.b));
     assert(battles_voter(t.b, 3, 1, 1) == BATTLES_OK);
-    CRYPTO_THREAD_write_lock(t.verrou);
+    verrou_etat_ecrire(t.verrou);
     t.stockage.date = 160;
-    CRYPTO_THREAD_unlock(t.verrou);
+    verrou_etat_relacher(t.verrou);
     attendre_ms(1500);
     assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_VICTOIRE);
     battles_arreter_timer(t.b);
@@ -413,10 +413,10 @@ static void test_timer(void)
     t.stockage.echec = 1;
     assert(battles_demarrer_timer(t.b));
     assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_EN_COURS);
-    CRYPTO_THREAD_write_lock(t.verrou_chaine);
+    verrou_chaine_prendre(t.verrou_chaine);
     t.stockage.echec = 0;
     t.stockage.date = 161;
-    CRYPTO_THREAD_unlock(t.verrou_chaine);
+    verrou_chaine_relacher(t.verrou_chaine);
     attendre_ms(1500);
     assert(battles_lire(t.b, 1, &v) && v.type_fin == BATTLE_ANNULATION);
     battles_arreter_timer(t.b);

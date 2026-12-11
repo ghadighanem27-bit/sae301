@@ -28,9 +28,9 @@ int scenario_legitimations(Simulation *s, Bilan *bilan)
     VERIFIER(legitimations_legitimer(s->legitimations, 2, carte(s, 6)) == LEGITIMATIONS_OK &&
         !legitimations_est_legitime(s->legitimations, "bruno", 5),
         "Doublon Nice/FRANCE normalise : accepte ; legitimite non automatique sur les autres cartes");
-    CRYPTO_THREAD_write_lock(s->verrou);
+    verrou_etat_ecrire(s->verrou);
     carte_appliquer_statut(carte(s, 6), INACTIVE);
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     {
         char sceau[65];
         VERIFIER(legitimations_legitimer(s->legitimations, 2, carte(s, 3)) == LEGITIMATIONS_AUTRE_VILLE &&
@@ -38,9 +38,9 @@ int scenario_legitimations(Simulation *s, Bilan *bilan)
             legitimations_authentifier(s->legitimations, 2, carte(s, 6), sceau) == LEGITIMATIONS_CARTE_INACTIVE,
             "Fixture INACTIVE : compte pour la limite, revendication et authentification refusees");
     }
-    CRYPTO_THREAD_write_lock(s->verrou);
+    verrou_etat_ecrire(s->verrou);
     carte_appliquer_statut(carte(s, 6), ACTIVE);
-    CRYPTO_THREAD_unlock(s->verrou);
+    verrou_etat_relacher(s->verrou);
     VERIFIER(legitimations_legitimer(s->legitimations, 2, carte(s, 3)) == LEGITIMATIONS_AUTRE_VILLE,
         "Deja porteur de Nice : Lyon refuse");
     s->utilisateur = 1;

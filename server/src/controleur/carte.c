@@ -411,11 +411,11 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const 
         return CARTES_NON_AUTHENTIFIE;
     if (!compteur ||
         ((compteur->verrou_chaine != NULL) != (compteur->verrou_etat != NULL)) ||
-        (compteur->verrou_chaine && compteur->verrou_chaine == compteur->verrou_etat))
+        (compteur->verrou_chaine && (const void *)compteur->verrou_chaine == compteur->verrou_etat))
         return CARTES_INVALIDES;
     verrouille = compteur->verrou_chaine != NULL;
     if (verrouille)
-        CRYPTO_THREAD_write_lock(compteur->verrou_chaine);
+        verrou_chaine_prendre(compteur->verrou_chaine);
     resultat = cartes_serialiser(c, auteur, compteur->prochain_id ? compteur->prochain_id : 1,
                                  action, &octets);
     if (resultat)
@@ -439,15 +439,15 @@ CartesResultat cartes_creer(CartesCompteur *compteur, const char *auteur, const 
         goto fin;
     }
     if (verrouille)
-        CRYPTO_THREAD_write_lock(compteur->verrou_etat);
+        verrou_etat_ecrire(compteur->verrou_etat);
     ++compteur->prochain_id;
     *sortie = carte;
     if (verrouille)
-        CRYPTO_THREAD_unlock(compteur->verrou_etat);
+        verrou_etat_relacher(compteur->verrou_etat);
     resultat = CARTES_OK;
 fin:
     if (verrouille)
-        CRYPTO_THREAD_unlock(compteur->verrou_chaine);
+        verrou_chaine_relacher(compteur->verrou_chaine);
     return resultat;
 }
 
@@ -538,7 +538,7 @@ CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *blo
     *sortie = NULL;
     if (!compteur ||
         ((compteur->verrou_chaine != NULL) != (compteur->verrou_etat != NULL)) ||
-        (compteur->verrou_chaine && compteur->verrou_chaine == compteur->verrou_etat) ||
+        (compteur->verrou_chaine && (const void *)compteur->verrou_chaine == compteur->verrou_etat) ||
         !bloc || strlen(bloc) > CARTES_ACTION_MAX || strncmp(bloc, "CREATE_CARTE|", 13))
         return CARTES_INVALIDES;
     strcpy(copie, bloc);
@@ -548,7 +548,7 @@ CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *blo
     c = (CarteChamps){champs[2], champs[3], champs[4], champs[5], champs[6], champs[7]};
     verrouille = compteur->verrou_chaine != NULL;
     if (verrouille)
-        CRYPTO_THREAD_write_lock(compteur->verrou_chaine);
+        verrou_chaine_prendre(compteur->verrou_chaine);
     if (!compteur->prochain_id || id < compteur->prochain_id || id > UINT64_MAX ||
         cartes_serialiser(&c, champs[0], (uint64_t)id, canonique, &octets) != CARTES_OK ||
         strcmp(canonique, bloc))
@@ -559,15 +559,15 @@ CartesResultat cartes_rejouer_creation(CartesCompteur *compteur, const char *blo
         goto fin;
     }
     if (verrouille)
-        CRYPTO_THREAD_write_lock(compteur->verrou_etat);
+        verrou_etat_ecrire(compteur->verrou_etat);
     *sortie = carte;
     compteur->prochain_id = (uint64_t)id + 1;
     if (verrouille)
-        CRYPTO_THREAD_unlock(compteur->verrou_etat);
+        verrou_etat_relacher(compteur->verrou_etat);
     resultat = CARTES_OK;
 fin:
     if (verrouille)
-        CRYPTO_THREAD_unlock(compteur->verrou_chaine);
+        verrou_chaine_relacher(compteur->verrou_chaine);
     return resultat;
 }
 

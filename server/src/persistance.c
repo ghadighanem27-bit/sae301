@@ -19,7 +19,6 @@
  
 static PGconn *g_connexion = NULL;                         /* the single connection */
 static int g_sans_base = 1;                                /* 1 = no database */
-static pthread_mutex_t g_verrou = PTHREAD_MUTEX_INITIALIZER;   /* one request at a time */
 static time_t g_prochain_controle;
 static int g_panne_signalee;
 
@@ -92,7 +91,7 @@ void persistance_entretenir(void)
 {
     struct timespec maintenant;
     if (g_sans_base || clock_gettime(CLOCK_MONOTONIC, &maintenant) != 0 ||
-        maintenant.tv_sec < g_prochain_controle || pthread_mutex_trylock(&g_verrou) != 0)
+        maintenant.tv_sec < g_prochain_controle)
         return;
 
     g_prochain_controle = maintenant.tv_sec + INTERVALLE_RECONNEXION;
@@ -114,7 +113,6 @@ void persistance_entretenir(void)
     if (ok && g_panne_signalee)
         fprintf(stderr, "[bdd] Connexion PostgreSQL retablie.\n");
     g_panne_signalee = !ok;
-    pthread_mutex_unlock(&g_verrou);
 }
 
 
@@ -322,7 +320,6 @@ int persistance_sauvegarder_bloc(const Bloc *bloc)
     if (g_sans_base) {
         return PERSISTANCE_OK;
     }
-    pthread_mutex_lock(&g_verrou);
     if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
         /* The block goes first: the state tables point to it. */
         if (inserer_bloc(bloc) == PERSISTANCE_OK && appliquer_bloc(bloc) == PERSISTANCE_OK &&
@@ -332,7 +329,6 @@ int persistance_sauvegarder_bloc(const Bloc *bloc)
             executer_sql("ROLLBACK", 0, NULL);   /* nothing is saved */
         }
     }
-    pthread_mutex_unlock(&g_verrou);
     return retour;
 }
  
@@ -384,10 +380,7 @@ static int charger_chaine_verrouillee(Blockchain *bc)
 /** Loads a fresh snapshot of the blocks from PostgreSQL. */
 int persistance_charger_chaine(Blockchain *bc)
 {
-    pthread_mutex_lock(&g_verrou);
-    int retour = connexion_prete() ? charger_chaine_verrouillee(bc) : PERSISTANCE_INDISPONIBLE;
-    pthread_mutex_unlock(&g_verrou);
-    return retour;
+    return connexion_prete() ? charger_chaine_verrouillee(bc) : PERSISTANCE_INDISPONIBLE;
 }
 
 /* Parent tables precede tables that reference them. */
@@ -507,7 +500,6 @@ int persistance_synchroniser_etat(const Blockchain *bc, int forcer,
     *reconstruit = 0;
     *verification = (ResultatVerif){.id_invalide = -1};
 
-    pthread_mutex_lock(&g_verrou);
     if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
         if (executer_sql("LOCK TABLE blockchain IN SHARE MODE", 0, NULL) == PERSISTANCE_OK &&
             verifier_chaine_stockee(bc, verification) && lire_schema(schema) &&
@@ -523,7 +515,6 @@ int persistance_synchroniser_etat(const Blockchain *bc, int forcer,
         if (resultat != PERSISTANCE_OK)
             executer_sql("ROLLBACK", 0, NULL);
     }
-    pthread_mutex_unlock(&g_verrou);
     return resultat;
 }
 
@@ -640,7 +631,6 @@ static int sauvegarder_compte(const char *cle, const Compte *compte)
     vers_hex(compte->sel, sizeof compte->sel, sel_hex);
     vers_hex(compte->hash, sizeof compte->hash, hash_hex);
  
-    pthread_mutex_lock(&g_verrou);
     if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
         /* Serialize the case-insensitive check and insert without a schema change. */
         if (executer_sql("LOCK TABLE compte IN SHARE ROW EXCLUSIVE MODE", 0, NULL) == PERSISTANCE_OK &&
@@ -664,7 +654,6 @@ static int sauvegarder_compte(const char *cle, const Compte *compte)
             executer_sql("ROLLBACK", 0, NULL);
         }
     }
-    pthread_mutex_unlock(&g_verrou);
     return retour;
 }
 

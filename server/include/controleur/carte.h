@@ -1,6 +1,6 @@
 #ifndef CARTE_H
 #define CARTE_H
-#include <openssl/crypto.h>
+#include "controleur/verrous.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -26,8 +26,8 @@ typedef struct {
     /* Supply both distinct locks or synchronize externally. Creation and replay
      * use verrou_chaine for validation and persistence, and take verrou_etat
      * briefly in write mode to publish the in-memory state. */
-    CRYPTO_RWLOCK *verrou_chaine;
-    CRYPTO_RWLOCK *verrou_etat;
+    VerrouChaine *verrou_chaine;
+    VerrouEtat *verrou_etat;
 } CartesCompteur;
 typedef struct {
     const char *titre, *ville, *pays, *description, *image_url, *credit_image;

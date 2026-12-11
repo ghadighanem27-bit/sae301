@@ -58,8 +58,8 @@ typedef struct {
  * @param services clock, persistence and notification callbacks
  * @return new battle controller, or NULL on invalid input or allocation failure
  */
-Battles *battles_creer(Comptes *, CRYPTO_RWLOCK *verrou_chaine,
-    CRYPTO_RWLOCK *verrou_etat, Recommandations *, BattlesServices);
+Battles *battles_creer(Comptes *, VerrouChaine *verrou_chaine,
+    VerrouEtat *verrou_etat, Recommandations *, BattlesServices);
 /**
  * Stops the timer, releases reservations and frees battles and votes. Borrowed cards,
  * sessions, recommendations and the lock must remain alive until destruction completes
