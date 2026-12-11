@@ -13,7 +13,9 @@ SERVER_CFLAGS := -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude
 SERVER_BIN := serveur
 SERVER_SRCS := src/main.c src/reseau/serveur.c src/reseau/sessions.c \
 	src/reseau/console.c src/controleur/compte.c src/controleur/erreur.c \
-	src/persistance.c
+	src/persistance.c src/blockchain.c src/controleur/controleur.c \
+	src/controleur/carte.c src/controleur/recommandation.c src/controleur/valeur.c \
+	src/controleur/battle.c src/controleur/legitimation.c src/controleur/inactivation.c
 LIBPQ_CFLAGS = $(shell pkg-config --cflags libpq)
 LIBPQ_LIBS = $(shell pkg-config --libs libpq)
 RESEAU_TEST_SRCS := tests/test_reseau.c src/reseau/serveur.c src/reseau/sessions.c \
