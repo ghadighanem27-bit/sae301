@@ -732,6 +732,8 @@ BattlesResultat battles_expirer(Battles *b)
     if (!b)
         return BATTLES_INVALIDES;
     CRYPTO_THREAD_write_lock(b->verrou_chaine);
+    if (b->services.entretien_periodique)
+        b->services.entretien_periodique();
     date = maintenant(b);
     if (b->prochain_essai_bdd && date < b->prochain_essai_bdd) {
         CRYPTO_THREAD_unlock(b->verrou_chaine);
@@ -1025,7 +1027,7 @@ BattlesResultat battles_rejouer(Battles *b, const char *bloc, Carte *a, Carte *d
 }
 
 /**
- * Processes expired battles once per second until shutdown is requested
+ * Processes expired battles and periodic maintenance until shutdown is requested
  *
  * @param contexte battle controller passed to the worker
  * @return 0 when the worker stops

@@ -224,7 +224,7 @@ static void tester_actions(TestControleur *t)
 int main(void)
 {
     TestControleur t = {0};
-    ControleurServices services = {&t, enregistrer, horloge, ouverture, fermeture};
+    ControleurServices services = {&t, enregistrer, horloge, ouverture, fermeture, NULL};
     tester_rejeu_refuse(&t, services);
     t.controleur = controleur_creer((Comptes *)&t.sessions, services);
     assert(t.controleur);

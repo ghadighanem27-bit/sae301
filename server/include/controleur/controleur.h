@@ -14,6 +14,7 @@ typedef struct {
     void (*informer)(void *contexte, const char *proprietaire, uint64_t id_battle);
     void (*informer_fin)(void *contexte, const BattleVue *battle,
         const RecommandationTransfert *transferts, size_t nb_transferts);
+    void (*entretien_periodique)(void);
 } ControleurServices;
 
 typedef struct {

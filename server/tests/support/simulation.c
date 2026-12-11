@@ -166,7 +166,7 @@ int initialiser(Simulation *s)
     static const char *const villes[] = {"Nice", "Paris", "Lyon", "Rome", "Nice", "Nice"};
     static const char *const auteurs[] = {"alice", "bruno", "alice", "bruno", "bruno", "bruno"};
     CarteChamps champs = {"", "", "France", "Carte de demonstration", "", ""};
-    BattlesServices services = {s, horloge, enregistrer_battle, informer, NULL};
+    BattlesServices services = {s, horloge, enregistrer_battle, informer, NULL, NULL};
     size_t i;
     if (!s->nombre_comptes) for (i = 1; i <= 4; ++i)
         if (inscrire(s, utilisateurs[i], "motdepasse") != COMPTES_OK) return 0;

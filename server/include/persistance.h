@@ -21,6 +21,9 @@ This is more readable than writing 0 and -1 everywhere.*/
  */
 int  persistance_connecter(const char *chaine_connexion);
 void persistance_fermer(void);
+
+/** Performs a periodic health check and reconnects a lost PostgreSQL session. */
+void persistance_entretenir(void);
  
 /** Returns 1 if the server runs without database. */
 int  persistance_sans_base(void);

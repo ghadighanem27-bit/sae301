@@ -2,6 +2,7 @@
  * @file persistance.c
  * @brief Saves blocks and accounts in PostgreSQL and loads them back 
 */
+#define _POSIX_C_SOURCE 200809L
 #include "persistance.h"
  
 #include <inttypes.h>
@@ -10,13 +11,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
  
 #define MAX_CHAMPS 16   /* maximum number of '|' separated fields in a block */
 #define OID_TEXTE  25   /* PostgreSQL type "text": every parameter is sent as text */
+#define INTERVALLE_RECONNEXION 5
  
 static PGconn *g_connexion = NULL;                         /* the single connection */
 static int g_sans_base = 1;                                /* 1 = no database */
 static pthread_mutex_t g_verrou = PTHREAD_MUTEX_INITIALIZER;   /* one request at a time */
+static time_t g_prochain_controle;
+static int g_panne_signalee;
 
 typedef struct CompteMemorise {
     Compte compte;
@@ -56,6 +61,8 @@ void persistance_fermer(void)
     }
     g_connexion = NULL;
     g_sans_base = 1;
+    g_prochain_controle = 0;
+    g_panne_signalee = 0;
     while (g_comptes) {
         CompteMemorise *suivant = g_comptes->suivant;
         free(g_comptes);
@@ -78,6 +85,36 @@ static int connexion_prete(void)
         PQreset(g_connexion);
     }
     return PQstatus(g_connexion) == CONNECTION_OK;
+}
+
+/** Detects an idle disconnect and retries on the existing server timer (RM-26). */
+void persistance_entretenir(void)
+{
+    struct timespec maintenant;
+    if (g_sans_base || clock_gettime(CLOCK_MONOTONIC, &maintenant) != 0 ||
+        maintenant.tv_sec < g_prochain_controle || pthread_mutex_trylock(&g_verrou) != 0)
+        return;
+
+    g_prochain_controle = maintenant.tv_sec + INTERVALLE_RECONNEXION;
+    int ok;
+    if (PQstatus(g_connexion) == CONNECTION_OK) {
+        /* libpq can retain CONNECTION_OK until the first I/O after a disconnect. */
+        PGresult *resultat = PQexec(g_connexion, "SELECT 1");
+        ok = PQresultStatus(resultat) == PGRES_TUPLES_OK;
+        PQclear(resultat);
+        if (!ok && PQstatus(g_connexion) == CONNECTION_BAD)
+            ok = connexion_prete();
+    } else {
+        ok = connexion_prete();
+    }
+
+    if (!ok && !g_panne_signalee)
+        fprintf(stderr, "[bdd] PostgreSQL indisponible. Nouvelle tentative toutes les %d s.\n",
+                INTERVALLE_RECONNEXION);
+    if (ok && g_panne_signalee)
+        fprintf(stderr, "[bdd] Connexion PostgreSQL retablie.\n");
+    g_panne_signalee = !ok;
+    pthread_mutex_unlock(&g_verrou);
 }
 
 

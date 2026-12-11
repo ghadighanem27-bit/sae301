@@ -875,6 +875,19 @@ static void traiter_lecture(Application *app, Connexion id, const char *ligne,
         serveur_envoyer(app->serveur, id, comptes_erreur(COMPTES_STOCKAGE));
 }
 
+typedef struct {
+    ComptesStockage stockage;
+    const char *pseudo;
+    const char *mot_de_passe;
+} Inscription;
+
+/** Registers an account while holding the same chain lock as other PostgreSQL users. */
+static int inscrire_compte(void *contexte)
+{
+    const Inscription *inscription = contexte;
+    return comptes_inscrire(inscription->stockage, inscription->pseudo, inscription->mot_de_passe);
+}
+
 /**
  * Dispatches one TCP request and maps protocol or controller failures to error frames.
  *
@@ -932,11 +945,13 @@ static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, cons
     size_t taille_pseudo = (size_t)(separateur - debut);
     memcpy(pseudo, debut, taille_pseudo);
     pseudo[taille_pseudo] = '\0';
-    if (inscription)
-        resultat = comptes_inscrire(app->stockage, pseudo, separateur + 1);
-    else
+    if (inscription) {
+        Inscription compte = {app->stockage, pseudo, separateur + 1};
+        resultat = controleur_administrer(app->controleur, inscrire_compte, &compte);
+    } else {
         resultat = comptes_authentifier(sessions, id, pseudo, separateur + 1,
                                          serveur_maintenant());
+    }
 
     if (resultat == COMPTES_EXPIRE) /* The session manager already closed the socket. */
         return;
@@ -1071,7 +1086,8 @@ static int restaurer_application(Application *app)
 {
     ControleurServices services = {
         .contexte = app, .enregistrer = enregistrer_bloc,
-        .informer = publier_relance_battle, .informer_fin = publier_fin_battle
+        .informer = publier_relance_battle, .informer_fin = publier_fin_battle,
+        .entretien_periodique = persistance_entretenir
     };
     app->controleur = controleur_creer(serveur_comptes(app->serveur), services);
     if (!app->controleur)
@@ -1107,15 +1123,11 @@ static int verifier_memoire(void *contexte)
     return 0;
 }
 
-/** Reloads the saved blocks for verify, falling back to RAM only in memory-only mode. */
-static int verifier_console(void *contexte, FILE *sortie)
+/** Reloads and verifies the saved blocks while chain commits are excluded. */
+static int verifier_stockage(void *contexte)
 {
-    Application *app = contexte;
-    if (persistance_sans_base()) {
-        Administration commande = {app, sortie};
-        return controleur_administrer(app->controleur, verifier_memoire, &commande);
-    }
-
+    Administration *commande = contexte;
+    FILE *sortie = commande->sortie;
     Blockchain copie = {0};
     int nombre = persistance_charger_chaine(&copie);
     if (nombre < 0) {
@@ -1130,6 +1142,15 @@ static int verifier_console(void *contexte, FILE *sortie)
     }
     fprintf(sortie, "Blockchain PostgreSQL valide (%d blocs).\n", nombre);
     return 0;
+}
+
+/** Serializes verification with chain writes in both storage modes. */
+static int verifier_console(void *contexte, FILE *sortie)
+{
+    Application *app = contexte;
+    Administration commande = {app, sortie};
+    return controleur_administrer(app->controleur,
+        persistance_sans_base() ? verifier_memoire : verifier_stockage, &commande);
 }
 
 /** Replaces SQL projections only after verifying the stored chain inside the transaction. */

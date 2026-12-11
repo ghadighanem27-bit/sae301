@@ -43,6 +43,8 @@ typedef struct {
      * documented in docs/socket.md. */
     void (*informer_fin)(void *, const BattleVue *battle,
         const RecommandationTransfert *transferts, size_t nb_transferts);
+    /* Optional periodic maintenance, called under the chain lock only. */
+    void (*entretien_periodique)(void);
 } BattlesServices;
 /**
  * Creates one battle controller per chain with distinct chain and state locks. Keep borrowed

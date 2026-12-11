@@ -115,7 +115,8 @@ Controleur *controleur_creer(Comptes *sessions, ControleurServices services)
             .maintenant = services.maintenant ? maintenant : NULL,
             .enregistrer = enregistrer,
             .informer = services.informer ? informer : NULL,
-            .informer_fin = services.informer_fin ? informer_fin : NULL
+            .informer_fin = services.informer_fin ? informer_fin : NULL,
+            .entretien_periodique = services.entretien_periodique
         };
         c->modules.recommandations = recommandations_creer(sessions, c->verrou_chaine,
             c->verrou_etat, enregistrer_recommandation, c);

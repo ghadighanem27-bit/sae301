@@ -87,7 +87,7 @@ static void ouvrir_test(Test *t)
 {
     CartesCompteur compteur = {1, NULL, NULL};
     CarteChamps champs = {"Titre", "Nice", "  FRANCE  ", "Description", "", ""};
-    BattlesServices services;
+    BattlesServices services = {0};
     memset(t, 0, sizeof *t); t->stockage.date = 100;
     t->verrou_chaine = CRYPTO_THREAD_lock_new();
     t->verrou = CRYPTO_THREAD_lock_new();
