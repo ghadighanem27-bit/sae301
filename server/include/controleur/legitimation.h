@@ -120,6 +120,10 @@ int legitimations_est_legitime_verrouillees(const Legitimations *,
  * @return 1 if the entry was copied, 0 otherwise
  */
 int legitimations_lire(Legitimations *, size_t index, LegitimationVue *);
+/** Visits chronological action history while the caller holds the state lock. */
+int legitimations_visiter_verrouillees(const Legitimations *l,
+                                     int (*visiter)(void *, const LegitimationVue *),
+                                     void *contexte);
 /**
  * Replays a verified action using the recorded block hash in global chain order, after
  * preceding card and battle actions. Replay performs no persistence, session lookup or random

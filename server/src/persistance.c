@@ -18,6 +18,15 @@ static PGconn *g_connexion = NULL;                         /* the single connect
 static int g_sans_base = 1;                                /* 1 = no database */
 static pthread_mutex_t g_verrou = PTHREAD_MUTEX_INITIALIZER;   /* one request at a time */
 
+typedef struct CompteMemorise {
+    Compte compte;
+    char cle[33];
+    struct CompteMemorise *suivant;
+} CompteMemorise;
+
+static CompteMemorise *g_comptes;
+static pthread_mutex_t g_verrou_comptes = PTHREAD_MUTEX_INITIALIZER;
+
 /* --------------------------------------- Connection --------------------------------------- */
 
 int persistance_connecter(const char *chaine_connexion)
@@ -31,7 +40,7 @@ int persistance_connecter(const char *chaine_connexion)
     g_connexion = PQconnectdb(chaine_connexion);
     g_sans_base = (PQstatus(g_connexion) != CONNECTION_OK);
     if (g_sans_base) {
-        fprintf(stderr, "[bdd] pas de base de donnees, mode memoire seule : %s",
+        fprintf(stderr, "[bdd] Connexion PostgreSQL impossible : %s",
                 PQerrorMessage(g_connexion));
         PQfinish(g_connexion);
         g_connexion = NULL;
@@ -47,6 +56,11 @@ void persistance_fermer(void)
     }
     g_connexion = NULL;
     g_sans_base = 1;
+    while (g_comptes) {
+        CompteMemorise *suivant = g_comptes->suivant;
+        free(g_comptes);
+        g_comptes = suivant;
+    }
 }
  
 int persistance_sans_base(void)
@@ -285,47 +299,31 @@ int persistance_sauvegarder_bloc(const Bloc *bloc)
     return retour;
 }
  
-/** Frees a list of blocks (used when the loading fails half-way). */
-static void liberer_blocs(Bloc *premier)
+/** Reads the stored chain while the connection lock is held. */
+static int charger_chaine_verrouillee(Blockchain *bc)
 {
-    while (premier != NULL) {
-        Bloc *suivant = premier->suivant;   /* read it before the free() */
-        free(premier);
-        premier = suivant;
-    }
-}
- 
-int persistance_charger_chaine(Blockchain *bc)
-{
-    PGresult *resultat = NULL;
-    int nombre_blocs = PERSISTANCE_ERREUR;
- 
-    bc->premier = NULL;
-    bc->dernier = NULL;
-    bc->taille = 0;
-    if (g_sans_base) {
-        return PERSISTANCE_ERREUR;
-    }
-    pthread_mutex_lock(&g_verrou);
-    if (connexion_prete()) {
-        resultat = PQexec(g_connexion, "SELECT id_bloc,horodatage,data,prev_hash,nonce,hash "
-                                       "FROM blockchain ORDER BY id_bloc");
-    }
+    PGresult *resultat = PQexec(g_connexion, "SELECT id_bloc,horodatage,data,prev_hash,nonce,hash "
+                                          "FROM blockchain ORDER BY id_bloc");
+    int nombre_blocs = PERSISTANCE_INDISPONIBLE;
+
     if (resultat != NULL && PQresultStatus(resultat) == PGRES_TUPLES_OK) {
         nombre_blocs = PQntuples(resultat);
         for (int ligne = 0; ligne < nombre_blocs; ligne++) {
             Bloc *bloc = calloc(1, sizeof(Bloc));   /* calloc: suivant is NULL */
  
             if (bloc == NULL) {
-                liberer_blocs(bc->premier);
-                bc->premier = bc->dernier = NULL;
+                bc_liberer(bc);
                 nombre_blocs = PERSISTANCE_ERREUR;
                 break;
             }
             /* Columns, in order: id_bloc, horodatage, data, prev_hash, nonce, hash. */
             bloc->id_bloc = strtoimax(PQgetvalue(resultat, ligne, 0), NULL, 10);
             bloc->horodatage = strtoimax(PQgetvalue(resultat, ligne, 1), NULL, 10);
-            snprintf(bloc->data, sizeof bloc->data, "%s", PQgetvalue(resultat, ligne, 2));
+            int longueur = PQgetlength(resultat, ligne, 2);
+            if ((size_t)longueur >= sizeof bloc->data)
+                memset(bloc->data, ' ', sizeof bloc->data);
+            else
+                memcpy(bloc->data, PQgetvalue(resultat, ligne, 2), (size_t)longueur + 1);
             snprintf(bloc->prev_hash, sizeof bloc->prev_hash, "%s", PQgetvalue(resultat, ligne, 3));
             bloc->nonce = strtoimax(PQgetvalue(resultat, ligne, 4), NULL, 10);
             snprintf(bloc->hash, sizeof bloc->hash, "%s", PQgetvalue(resultat, ligne, 5));
@@ -339,39 +337,158 @@ int persistance_charger_chaine(Blockchain *bc)
         if (nombre_blocs != PERSISTANCE_ERREUR) {
             bc->taille = nombre_blocs;
         }
+    } else if (resultat) {
+        fprintf(stderr, "[bdd] Lecture des blocs : %s", PQresultErrorMessage(resultat));
     }
     PQclear(resultat);   /* safe even if resultat is NULL */
-    pthread_mutex_unlock(&g_verrou);
     return nombre_blocs;
 }
- 
-int persistance_reconstruire_etat(const Blockchain *bc)
+
+/** Loads a fresh snapshot of the blocks from PostgreSQL. */
+int persistance_charger_chaine(Blockchain *bc)
 {
-    int retour = PERSISTANCE_ERREUR;
- 
-    if (g_sans_base) {
-        return PERSISTANCE_OK;
-    }
     pthread_mutex_lock(&g_verrou);
-    if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
-        /* Empty the state tables, never blockchain, utilisateur or compte. */
-        retour = executer_sql("TRUNCATE vote, recommandation, authentification, revendication, "
-                              "legitimation, battle, carte", 0, NULL);
-        for (const Bloc *bloc = bc->premier; retour == PERSISTANCE_OK && bloc != NULL;
-             bloc = bloc->suivant) {
-            retour = appliquer_bloc(bloc);
-        }
-        if (retour == PERSISTANCE_OK) {
-            retour = executer_sql("COMMIT", 0, NULL);
-        }
-        if (retour != PERSISTANCE_OK) {
-            executer_sql("ROLLBACK", 0, NULL);   /* the old tables stay as they were */
-        }
-    }
+    int retour = connexion_prete() ? charger_chaine_verrouillee(bc) : PERSISTANCE_INDISPONIBLE;
     pthread_mutex_unlock(&g_verrou);
     return retour;
 }
 
+/* Parent tables precede tables that reference them. */
+static const char *const TABLES_DERIVEES[] = {
+    "carte", "battle", "recommandation", "vote", "legitimation", "revendication", "authentification"
+};
+
+/** Reads the active schema as a safely quoted SQL identifier. */
+static int lire_schema(char schema[132])
+{
+    PGresult *resultat = PQexec(g_connexion, "SELECT quote_ident(current_schema())");
+    int ok = PQresultStatus(resultat) == PGRES_TUPLES_OK &&
+             PQntuples(resultat) == 1 && !PQgetisnull(resultat, 0, 0) &&
+             PQgetlength(resultat, 0, 0) < 132;
+    if (ok)
+        strcpy(schema, PQgetvalue(resultat, 0, 0));
+    PQclear(resultat);
+    return ok;
+}
+
+/** Executes a lock or truncate statement on the complete set of derived tables. */
+static int modifier_ensemble_tables(const char *debut, const char *schema, const char *fin)
+{
+    char sql[1200];
+    size_t longueur = (size_t)snprintf(sql, sizeof sql, "%s", debut);
+    for (size_t i = 0; i < sizeof TABLES_DERIVEES / sizeof *TABLES_DERIVEES; ++i) {
+        int n = snprintf(sql + longueur, sizeof sql - longueur, "%s%s.%s",
+                         i ? ", " : "", schema, TABLES_DERIVEES[i]);
+        if (n < 0 || (size_t)n >= sizeof sql - longueur)
+            return PERSISTANCE_ERREUR;
+        longueur += (size_t)n;
+    }
+    if (strlen(fin) >= sizeof sql - longueur)
+        return PERSISTANCE_ERREUR;
+    strcpy(sql + longueur, fin);
+    return executer_sql(sql, 0, NULL);
+}
+
+/** Replays into temporary copies using the same SQL as normal block commits. */
+static int rejouer_dans_tables_temporaires(const Blockchain *bc, const char *schema)
+{
+    char sql[256];
+    snprintf(sql, sizeof sql, "SET LOCAL search_path TO pg_temp, %s", schema);
+    if (executer_sql(sql, 0, NULL) != PERSISTANCE_OK)
+        return PERSISTANCE_ERREUR;
+
+    for (size_t i = 0; i < sizeof TABLES_DERIVEES / sizeof *TABLES_DERIVEES; ++i) {
+        const char *table = TABLES_DERIVEES[i];
+        snprintf(sql, sizeof sql, "CREATE TEMP TABLE %s (LIKE %s.%s INCLUDING DEFAULTS) ON COMMIT DROP",
+                 table, schema, table);
+        if (executer_sql(sql, 0, NULL) != PERSISTANCE_OK)
+            return PERSISTANCE_ERREUR;
+    }
+    for (const Bloc *bloc = bc->premier; bloc; bloc = bloc->suivant) {
+        if (appliquer_bloc(bloc) != PERSISTANCE_OK)
+            return PERSISTANCE_ERREUR;
+    }
+    return PERSISTANCE_OK;
+}
+
+/** Compares complete rows in both directions, including inactive history. */
+static int tables_differentes(const char *schema)
+{
+    for (size_t i = 0; i < sizeof TABLES_DERIVEES / sizeof *TABLES_DERIVEES; ++i) {
+        const char *table = TABLES_DERIVEES[i];
+        char sql[550];
+        snprintf(sql, sizeof sql, "SELECT EXISTS ((SELECT * FROM %s.%s EXCEPT ALL SELECT * FROM pg_temp.%s) "
+                 "UNION ALL (SELECT * FROM pg_temp.%s EXCEPT ALL SELECT * FROM %s.%s))",
+                 schema, table, table, table, schema, table);
+        PGresult *resultat = PQexec(g_connexion, sql);
+        int difference = PQresultStatus(resultat) == PGRES_TUPLES_OK && PQntuples(resultat) == 1 ?
+            PQgetvalue(resultat, 0, 0)[0] == 't' : PERSISTANCE_ERREUR;
+        PQclear(resultat);
+        if (difference)
+            return difference;
+    }
+    return 0;
+}
+
+/** Installs the replayed rows in foreign-key order inside the current transaction. */
+static int installer_tables_rejouees(const char *schema)
+{
+    if (modifier_ensemble_tables("TRUNCATE ", schema, "") != PERSISTANCE_OK)
+        return PERSISTANCE_ERREUR;
+    for (size_t i = 0; i < sizeof TABLES_DERIVEES / sizeof *TABLES_DERIVEES; ++i) {
+        const char *table = TABLES_DERIVEES[i];
+        char sql[256];
+        snprintf(sql, sizeof sql, "INSERT INTO %s.%s SELECT * FROM pg_temp.%s", schema, table, table);
+        if (executer_sql(sql, 0, NULL) != PERSISTANCE_OK)
+            return PERSISTANCE_ERREUR;
+    }
+    return PERSISTANCE_OK;
+}
+
+/** Checks that the locked database still contains the chain replayed by the server. */
+static int verifier_chaine_stockee(const Blockchain *bc, ResultatVerif *verification)
+{
+    Blockchain copie = {0};
+    int ok = charger_chaine_verrouillee(&copie) >= 0;
+    if (ok) {
+        *verification = bc_verifier(&copie);
+        ok = verification->valide && bc->dernier && copie.taille == bc->taille &&
+             strcmp(copie.dernier->hash, bc->dernier->hash) == 0;
+        if (!ok && verification->valide)
+            fprintf(stderr, "[bdd] Chaine sauvegardee differente de la memoire. Redemarrage requis.\n");
+    }
+    bc_liberer(&copie);
+    return ok;
+}
+
+/** Compares or rebuilds projections without changing the saved blocks. */
+int persistance_synchroniser_etat(const Blockchain *bc, int forcer,
+                                ResultatVerif *verification, int *reconstruit)
+{
+    char schema[132];
+    int resultat = PERSISTANCE_ERREUR;
+    *reconstruit = 0;
+    *verification = (ResultatVerif){.id_invalide = -1};
+
+    pthread_mutex_lock(&g_verrou);
+    if (connexion_prete() && executer_sql("BEGIN", 0, NULL) == PERSISTANCE_OK) {
+        if (executer_sql("LOCK TABLE blockchain IN SHARE MODE", 0, NULL) == PERSISTANCE_OK &&
+            verifier_chaine_stockee(bc, verification) && lire_schema(schema) &&
+            modifier_ensemble_tables("LOCK TABLE ", schema, " IN SHARE ROW EXCLUSIVE MODE") == PERSISTANCE_OK &&
+            rejouer_dans_tables_temporaires(bc, schema) == PERSISTANCE_OK) {
+            int difference = forcer ? 1 : tables_differentes(schema);
+            if (difference >= 0 && (!difference || installer_tables_rejouees(schema) == PERSISTANCE_OK) &&
+                executer_sql("COMMIT", 0, NULL) == PERSISTANCE_OK) {
+                *reconstruit = difference;
+                resultat = PERSISTANCE_OK;
+            }
+        }
+        if (resultat != PERSISTANCE_OK)
+            executer_sql("ROLLBACK", 0, NULL);
+    }
+    pthread_mutex_unlock(&g_verrou);
+    return resultat;
+}
 
 /* ---------------------------------------------------------------- */
 /* Accounts (adapter expected by controleur/compte.h)                */
@@ -398,51 +515,91 @@ static int depuis_hex(const char *hex, unsigned char *octets, size_t nombre)
     return PERSISTANCE_OK;
 }
  
-/** Callback "trouver": 1 found, 0 absent, -1 failure. The key is the lowercase pseudo. */
-static int trouver_compte(void *contexte_inutilise, const char *cle, Compte *trouve)
+/** Looks up a canonical account key with the account lock held. */
+static CompteMemorise *chercher_compte(const char *cle)
 {
-    const char *parametres[] = { cle };
-    PGresult *resultat = NULL;
-    int retour = -1;
- 
-    (void)contexte_inutilise;
-    if (g_sans_base) {
-        return -1;
+    for (CompteMemorise *p = g_comptes; p; p = p->suivant) {
+        if (strcmp(p->cle, cle) == 0)
+            return p;
     }
-    pthread_mutex_lock(&g_verrou);
-    if (connexion_prete()) {
-        resultat = PQexecParams(g_connexion,
-                                "SELECT pseudo, sel, hash_mdp FROM compte "
-                                "WHERE lower(pseudo COLLATE \"C\")=$1",
-                                1, NULL, parametres, NULL, NULL, 0);
+    return NULL;
+}
+
+/** Publishes a fully initialized account under the account lock, in key order. */
+static void memoriser_compte(CompteMemorise *compte)
+{
+    CompteMemorise **position = &g_comptes;
+    while (*position && strcmp((*position)->cle, compte->cle) < 0)
+        position = &(*position)->suivant;
+    compte->suivant = *position;
+    *position = compte;
+}
+
+/** Loads and validates one persisted account record before publishing it. */
+static int charger_compte(PGresult *resultat, int ligne)
+{
+    CompteMemorise *entree = calloc(1, sizeof *entree);
+    if (!entree)
+        return 0;
+    const char *pseudo = PQgetvalue(resultat, ligne, 0);
+    int ok = comptes_pseudo_valide(pseudo) &&
+             PQgetlength(resultat, ligne, 1) == 2 * sizeof entree->compte.sel &&
+             PQgetlength(resultat, ligne, 2) == 2 * sizeof entree->compte.hash &&
+             depuis_hex(PQgetvalue(resultat, ligne, 1), entree->compte.sel,
+                        sizeof entree->compte.sel) == PERSISTANCE_OK &&
+             depuis_hex(PQgetvalue(resultat, ligne, 2), entree->compte.hash,
+                        sizeof entree->compte.hash) == PERSISTANCE_OK;
+    if (ok) {
+        strcpy(entree->compte.pseudo, pseudo);
+        comptes_cle_pseudo(pseudo, entree->cle);
+        ok = !chercher_compte(entree->cle);
     }
-    if (resultat != NULL && PQresultStatus(resultat) == PGRES_TUPLES_OK) {
-        if (PQntuples(resultat) == 0) {
-            retour = 0;
-        } else {
-            snprintf(trouve->pseudo, sizeof trouve->pseudo, "%s", PQgetvalue(resultat, 0, 0));
-            if (depuis_hex(PQgetvalue(resultat, 0, 1), trouve->sel, sizeof trouve->sel) == PERSISTANCE_OK &&
-                depuis_hex(PQgetvalue(resultat, 0, 2), trouve->hash, sizeof trouve->hash) == PERSISTANCE_OK) {
-                retour = 1;
+    if (ok)
+        memoriser_compte(entree);
+    else
+        free(entree);
+    return ok;
+}
+
+/** Loads the account registry once, before the server starts accepting connections. */
+int persistance_charger_comptes(void)
+{
+    if (g_sans_base)
+        return PERSISTANCE_OK;
+    PGresult *resultat = PQexec(g_connexion, "SELECT pseudo, sel, hash_mdp FROM compte");
+    int retour = PERSISTANCE_INDISPONIBLE;
+    if (PQresultStatus(resultat) == PGRES_TUPLES_OK) {
+        retour = PERSISTANCE_OK;
+        for (int i = 0; i < PQntuples(resultat); ++i) {
+            if (!charger_compte(resultat, i)) {
+                retour = PERSISTANCE_ERREUR;
+                break;
             }
         }
     }
     PQclear(resultat);
-    pthread_mutex_unlock(&g_verrou);
     return retour;
 }
- 
-/** Callback "inserer": 1 saved, 0 duplicate, -1 failure. */
-static int inserer_compte(void *contexte_inutilise, const char *cle, const Compte *compte)
+
+/** Reads credentials from RAM even when a write or reconnect is pending. */
+static int trouver_compte(void *contexte, const char *cle, Compte *trouve)
+{
+    (void)contexte;
+    pthread_mutex_lock(&g_verrou_comptes);
+    CompteMemorise *entree = chercher_compte(cle);
+    if (entree)
+        *trouve = entree->compte;
+    pthread_mutex_unlock(&g_verrou_comptes);
+    return entree != NULL;
+}
+
+/** Stores a durable account atomically, returning 0 for an existing key. */
+static int sauvegarder_compte(const char *cle, const Compte *compte)
 {
     char sel_hex[2 * sizeof compte->sel + 1], hash_hex[2 * sizeof compte->hash + 1];
     const char *parametres[] = { cle, compte->pseudo, hash_hex, sel_hex };
     int retour = -1;
  
-    (void)contexte_inutilise;
-    if (g_sans_base) {
-        return -1;
-    }
     vers_hex(compte->sel, sizeof compte->sel, sel_hex);
     vers_hex(compte->hash, sizeof compte->hash, hash_hex);
  
@@ -473,7 +630,29 @@ static int inserer_compte(void *contexte_inutilise, const char *cle, const Compt
     pthread_mutex_unlock(&g_verrou);
     return retour;
 }
- 
+
+/** Registers an account and publishes it only after the selected storage accepts it. */
+static int inserer_compte(void *contexte, const char *cle, const Compte *compte)
+{
+    (void)contexte;
+    CompteMemorise *entree = malloc(sizeof *entree);
+    if (!entree)
+        return -1;
+    entree->compte = *compte;
+    strcpy(entree->cle, cle);
+
+    int resultat = g_sans_base ? 1 : sauvegarder_compte(cle, compte);
+    pthread_mutex_lock(&g_verrou_comptes);
+    if (resultat == 1 && g_sans_base && chercher_compte(cle))
+        resultat = 0;
+    if (resultat == 1)
+        memoriser_compte(entree);
+    pthread_mutex_unlock(&g_verrou_comptes);
+    if (resultat != 1)
+        free(entree);
+    return resultat;
+}
+
 ComptesStockage persistance_stockage_comptes(void)
 {
     ComptesStockage stockage = { NULL, trouver_compte, inserer_compte };
@@ -481,53 +660,23 @@ ComptesStockage persistance_stockage_comptes(void)
     return stockage;
 }
 
-int persistance_lister_cartes(int (*visiter)(void *, const CarteVue *, size_t), void *contexte)
+/** Copies registered usernames before invoking callbacks that may do network I/O. */
+int persistance_lister_comptes(int (*visiter)(void *, const char *), void *contexte)
 {
-    PGresult *resultat = NULL;
-    int retour = PERSISTANCE_OK;
-
-    pthread_mutex_lock(&g_verrou);
-    if (connexion_prete()) {
-        resultat = PQexec(g_connexion,
-            "SELECT c.id_carte, c.titre, c.ville, c.pays, c.description, "
-            "c.image_url, c.credit_image, c.proprietaire, c.createur, "
-            "c.statut, c.nb_recommandations, (a.id_carte IS NOT NULL) "
-            "FROM carte c LEFT JOIN authentification a "
-            "ON a.id_carte=c.id_carte AND a.bloc_fin IS NULL ORDER BY c.id_carte");
+    size_t nombre = 0;
+    pthread_mutex_lock(&g_verrou_comptes);
+    for (const CompteMemorise *p = g_comptes; p; p = p->suivant)
+        ++nombre;
+    char (*pseudos)[sizeof ((Compte){0}).pseudo] = nombre ? calloc(nombre, sizeof *pseudos) : NULL;
+    if (pseudos) {
+        size_t i = 0;
+        for (const CompteMemorise *p = g_comptes; p; p = p->suivant)
+            strcpy(pseudos[i++], p->compte.pseudo);
     }
-    pthread_mutex_unlock(&g_verrou);
-
-    if (!resultat || PQresultStatus(resultat) != PGRES_TUPLES_OK) {
-        if (resultat)
-            fprintf(stderr, "[bdd] lecture des cartes : %s", PQresultErrorMessage(resultat));
-        PQclear(resultat);
-        return PERSISTANCE_ERREUR;
-    }
-    /* PGresult owns the rows, so sending over TCP need not hold the database lock. */
-    for (int i = 0; i < PQntuples(resultat); i++) {
-        const char *statut = PQgetvalue(resultat, i, 9);
-        CarteVue carte = {
-            .id = strtoumax(PQgetvalue(resultat, i, 0), NULL, 10),
-            .createur = PQgetvalue(resultat, i, 8),
-            .proprietaire = PQgetvalue(resultat, i, 7),
-            .statut = strcmp(statut, "ACTIVE") == 0 ? ACTIVE :
-                      strcmp(statut, "INACTIVE") == 0 ? INACTIVE : ARCHIVEE,
-            .champs = {
-                .titre = PQgetvalue(resultat, i, 1),
-                .ville = PQgetvalue(resultat, i, 2),
-                .pays = PQgetvalue(resultat, i, 3),
-                .description = PQgetvalue(resultat, i, 4),
-                .image_url = PQgetvalue(resultat, i, 5),
-                .credit_image = PQgetvalue(resultat, i, 6)
-            },
-            .verifiee = PQgetvalue(resultat, i, 11)[0] == 't'
-        };
-        size_t valeur = strtoumax(PQgetvalue(resultat, i, 10), NULL, 10);
-        if (!visiter(contexte, &carte, valeur)) {
-            retour = PERSISTANCE_ERREUR;
-            break;
-        }
-    }
-    PQclear(resultat);
-    return retour;
+    pthread_mutex_unlock(&g_verrou_comptes);
+    int ok = !nombre || pseudos;
+    for (size_t i = 0; ok && i < nombre; ++i)
+        ok = visiter(contexte, pseudos[i]);
+    free(pseudos);
+    return ok;
 }

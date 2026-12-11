@@ -70,6 +70,9 @@ int controleur_demarrer(Controleur *c);
  */
 const ControleurModules *controleur_modules(const Controleur *c);
 
+/** Runs an administration operation while block commits are excluded. */
+int controleur_administrer(Controleur *c, int (*operation)(void *), void *contexte);
+
 /**
  * Resolves an identifier to a stable card for a business action. Read mutable card
  * fields through controleur_lire_cartes.
@@ -115,6 +118,15 @@ typedef int (*ControleurLireCarte)(void *contexte, const CarteVue *vue, size_t v
  * @return 1 on success, 0 if a specific card is absent or the read fails
  */
 int controleur_lire_cartes(Controleur *c, uint64_t id, ControleurLireCarte lire, void *contexte);
+
+/** Runs a read-only snapshot operation under the state lock, without network I/O. */
+int controleur_lire_etat(Controleur *c, int (*operation)(void *), void *contexte);
+
+/** Visits cards while the caller holds the state lock. */
+int controleur_lire_cartes_verrouillees(Controleur *c, uint64_t id,
+                                       ControleurLireCarte lire, void *contexte);
+/** Looks up a borrowed card view while the caller holds the state lock. */
+int controleur_carte_vue_verrouillee(const Controleur *c, uint64_t id, CarteVue *vue);
 
 /**
  * Calculates the current total value of a user's cards in a coherent snapshot

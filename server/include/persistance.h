@@ -6,7 +6,6 @@
 #define PERSISTANCE_H
  
 #include "blockchain.h"
-#include "controleur/carte.h"
 #include "controleur/compte.h"
  
 /**All functions that can fail return either DB_OK or DB_ERR.
@@ -14,6 +13,7 @@ This is more readable than writing 0 and -1 everywhere.*/
 
 #define PERSISTANCE_OK       0
 #define PERSISTANCE_ERREUR  -1
+#define PERSISTANCE_INDISPONIBLE -2
  
 /**
  * Connects to PostgreSQL. NULL means "use $SAE_DB_CONNINFO, else a local default".
@@ -30,19 +30,29 @@ int  persistance_sauvegarder_bloc(const Bloc *bloc);
  
 /**
  * Loads all blocks into bc (premier, dernier, taille). bc->difficulte is not touched.
- * Returns the block count (0 if empty) or PERSISTANCE_ERREUR. Release with bc_liberer().
+ * Returns the block count (0 if empty), PERSISTANCE_INDISPONIBLE on a SQL
+ * read failure or PERSISTANCE_ERREUR on allocation failure. Release with bc_liberer().
  */
 int  persistance_charger_chaine(Blockchain *bc);
  
-/** Recomputes the state tables from the chain. */
-int  persistance_reconstruire_etat(const Blockchain *bc);
+/**
+ * Verifies the stored chain and compares its SQL replay with the derived tables
+ * in one transaction. If necessary, or if forcer is set, replaces the tables.
+ * The stored chain must match the controller's chain. On an integrity error,
+ * verification contains the first anomaly. On success, reconstruit reports
+ * whether the tables were replaced.
+ */
+int persistance_synchroniser_etat(const Blockchain *bc, int forcer,
+                                ResultatVerif *verification, int *reconstruit);
  
-/** Adapter for the accounts module: find / insert an account in PostgreSQL. */
+/** Loads saved account records into memory before serving requests. */
+int persistance_charger_comptes(void);
+
+/** Adapter for account lookup in memory and registration in the active storage mode. */
 ComptesStockage persistance_stockage_comptes(void);
 
-/** Visits the current cards. The card strings are valid only during the callback.
- * The callback returns 1 to continue, or 0 to stop with an error. */
-int persistance_lister_cartes(int (*visiter)(void *, const CarteVue *, size_t), void *contexte);
+/** Visits a snapshot of registered names outside the account lock. */
+int persistance_lister_comptes(int (*visiter)(void *, const char *), void *contexte);
  
 #ifdef SAE_TESTING
 /** TESTS ONLY: empties every table. */

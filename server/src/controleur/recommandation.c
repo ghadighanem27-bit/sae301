@@ -349,11 +349,20 @@ size_t recommandations_actives(Recommandations *r, uint64_t id)
  */
 size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, size_t capacite)
 {
-    const Recommandation *p;
-    size_t n = 0;
     if (!r)
         return 0;
     CRYPTO_THREAD_read_lock(r->verrou_etat);
+    size_t n = recommandations_lister_verrouillees(r, sortie, capacite);
+    CRYPTO_THREAD_unlock(r->verrou_etat);
+    return n;
+}
+
+/** Copies recommendation views under the caller's state lock. */
+size_t recommandations_lister_verrouillees(Recommandations *r, RecommandationVue *sortie,
+                                           size_t capacite)
+{
+    const Recommandation *p;
+    size_t n = 0;
     for (p = r->liste; p; p = p->suivante) {
         if (sortie && n < capacite) {
             strcpy(sortie[n].auteur, p->auteur);
@@ -362,7 +371,6 @@ size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, siz
         }
         ++n;
     }
-    CRYPTO_THREAD_unlock(r->verrou_etat);
     return n;
 }
 

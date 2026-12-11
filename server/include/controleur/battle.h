@@ -138,6 +138,11 @@ size_t battles_lister(Battles *, BattleVue *sortie, size_t capacite);
  * @return total number of votes cast by the user
  */
 size_t battles_lister_votes(Battles *, const char *pseudo, BattleVoteVue *sortie, size_t capacite);
+/** Lists battles while the caller holds the state lock. */
+size_t battles_lister_verrouillees(Battles *, BattleVue *sortie, size_t capacite);
+/** Lists the user's votes while the caller holds the state lock. */
+size_t battles_lister_votes_verrouilles(Battles *, const char *pseudo, BattleVoteVue *sortie,
+                                        size_t capacite);
 /**
  * Updates parameters for future openings without changing existing recorded deadlines or tie
  * limits

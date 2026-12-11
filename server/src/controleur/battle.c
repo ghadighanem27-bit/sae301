@@ -790,17 +790,24 @@ int battles_lire(Battles *b, uint64_t id, BattleVue *vue)
  */
 size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
 {
-    const Battle *p;
-    size_t n = 0;
     if (!b)
         return 0;
     CRYPTO_THREAD_read_lock(b->verrou_etat);
+    size_t n = battles_lister_verrouillees(b, sortie, capacite);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    return n;
+}
+
+/** Copies battle views under the caller's state lock. */
+size_t battles_lister_verrouillees(Battles *b, BattleVue *sortie, size_t capacite)
+{
+    const Battle *p;
+    size_t n = 0;
     for (p = b->liste; p; p = p->suivante) {
         if (sortie && n < capacite)
             remplir_vue(p, &sortie[n]);
         ++n;
     }
-    CRYPTO_THREAD_unlock(b->verrou_etat);
     return n;
 }
 
@@ -815,11 +822,20 @@ size_t battles_lister(Battles *b, BattleVue *sortie, size_t capacite)
  */
 size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sortie, size_t capacite)
 {
-    const Battle *p;
-    size_t n = 0;
     if (!b || !comptes_pseudo_valide(pseudo))
         return 0;
     CRYPTO_THREAD_read_lock(b->verrou_etat);
+    size_t n = battles_lister_votes_verrouilles(b, pseudo, sortie, capacite);
+    CRYPTO_THREAD_unlock(b->verrou_etat);
+    return n;
+}
+
+/** Copies only the given user's votes under the caller's state lock. */
+size_t battles_lister_votes_verrouilles(Battles *b, const char *pseudo, BattleVoteVue *sortie,
+                                        size_t capacite)
+{
+    const Battle *p;
+    size_t n = 0;
     for (p = b->liste; p; p = p->suivante) {
         const Vote *v;
         for (v = p->votes; v; v = v->suivant) {
@@ -832,7 +848,6 @@ size_t battles_lister_votes(Battles *b, const char *pseudo, BattleVoteVue *sorti
             ++n;
         }
     }
-    CRYPTO_THREAD_unlock(b->verrou_etat);
     return n;
 }
 

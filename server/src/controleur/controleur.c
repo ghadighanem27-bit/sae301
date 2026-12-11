@@ -415,11 +415,20 @@ CartesResultat controleur_creer_carte(Controleur *c, Connexion connexion,
  */
 int controleur_lire_cartes(Controleur *c, uint64_t id, ControleurLireCarte lire, void *contexte)
 {
-    size_t i = 0, fin;
-    int ok = 1;
     if (!controleur_modules(c) || !lire)
         return 0;
     CRYPTO_THREAD_read_lock(c->verrou_etat);
+    int ok = controleur_lire_cartes_verrouillees(c, id, lire, contexte);
+    CRYPTO_THREAD_unlock(c->verrou_etat);
+    return ok;
+}
+
+/** Visits cards and their values under the caller's state lock. */
+int controleur_lire_cartes_verrouillees(Controleur *c, uint64_t id,
+                                       ControleurLireCarte lire, void *contexte)
+{
+    size_t i = 0, fin;
+    int ok = 1;
     fin = c->nombre_cartes;
     if (id) {
         i = indice_carte(c, id);
@@ -434,8 +443,35 @@ int controleur_lire_cartes(Controleur *c, uint64_t id, ControleurLireCarte lire,
         ok = valeurs_calculer_carte(c->modules.recommandations, c->cartes[i], &valeur) &&
             lire(contexte, &vue, valeur);
     }
-    CRYPTO_THREAD_unlock(c->verrou_etat);
     return ok;
+}
+
+/** Reads a related set of projections without holding the chain or storage lock. */
+int controleur_lire_etat(Controleur *c, int (*operation)(void *), void *contexte)
+{
+    CRYPTO_THREAD_read_lock(c->verrou_etat);
+    int resultat = operation(contexte);
+    CRYPTO_THREAD_unlock(c->verrou_etat);
+    return resultat;
+}
+
+/** Returns the card attributes without recomputing its recommendation count. */
+int controleur_carte_vue_verrouillee(const Controleur *c, uint64_t id, CarteVue *vue)
+{
+    const Carte *carte = chercher_carte(c, id);
+    if (!carte)
+        return 0;
+    *vue = carte_lire(carte);
+    return 1;
+}
+
+/** Serializes a console operation with the writers and battle timer. */
+int controleur_administrer(Controleur *c, int (*operation)(void *), void *contexte)
+{
+    CRYPTO_THREAD_write_lock(c->verrou_chaine);
+    int resultat = operation(contexte);
+    CRYPTO_THREAD_unlock(c->verrou_chaine);
+    return resultat;
 }
 
 /**

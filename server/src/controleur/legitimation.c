@@ -351,6 +351,18 @@ int legitimations_lire(Legitimations *l, size_t index, LegitimationVue *sortie)
     return p != NULL;
 }
 
+/** Visits each action once in chronological order under the caller's state lock. */
+int legitimations_visiter_verrouillees(const Legitimations *l,
+                                     int (*visiter)(void *, const LegitimationVue *),
+                                     void *contexte)
+{
+    for (const Entree *p = l->debut; p; p = p->suivante) {
+        if (!visiter(contexte, &p->vue))
+            return 0;
+    }
+    return 1;
+}
+
 /**
  * Checks that a recorded block hash contains exactly 64 lowercase hexadecimal characters
  *

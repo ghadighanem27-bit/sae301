@@ -10,11 +10,11 @@
 #include "persistance.h"
 #include "serveur.h"
 #include <inttypes.h>
-#include <libpq-fe.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #define TAILLE_TRAME_CARTE (TAILLE_DATA + 128)
@@ -68,12 +68,49 @@ static int installer_signaux(void)
 }
 
 /**
- * Connection receiving a card list from persistence.
+ * Connection receiving an application response.
  */
 typedef struct {
-    Serveur *serveur;
+    Application *app;
     Connexion id;
-} DestinataireCartes;
+} Destinataire;
+
+typedef struct {
+    char **lignes;
+    size_t nombre, capacite;
+} Trames;
+
+/** Buffers one complete frame for sending outside the state lock. */
+static int ajouter_trame(Trames *trames, const char *ligne)
+{
+    if (trames->nombre == trames->capacite) {
+        size_t capacite = trames->capacite ? trames->capacite * 2 : 16;
+        if (capacite < trames->capacite || capacite > SIZE_MAX / sizeof *trames->lignes)
+            return 0;
+        char **lignes = realloc(trames->lignes, capacite * sizeof *lignes);
+        if (!lignes)
+            return 0;
+        trames->lignes = lignes;
+        trames->capacite = capacite;
+    }
+    char *copie = strdup(ligne);
+    if (!copie)
+        return 0;
+    trames->lignes[trames->nombre++] = copie;
+    return 1;
+}
+
+/** Sends a prepared list, or discards it on preparation failure. Always releases the frames. */
+static int envoyer_trames(Application *app, Connexion id, Trames *trames, int ok)
+{
+    for (size_t i = 0; i < trames->nombre; ++i) {
+        if (ok)
+            ok = serveur_envoyer(app->serveur, id, trames->lignes[i]) == 0;
+        free(trames->lignes[i]);
+    }
+    free(trames->lignes);
+    return ok;
+}
 
 /**
  * Serializes a card as a CARD or OK_CARD frame. Rejects text that would break protocol
@@ -113,18 +150,17 @@ static int formater_carte(char trame[static TAILLE_TRAME_CARTE], const char *com
 /**
  * Formats and sends one card to the connection requesting the list.
  *
- * @param contexte DestinataireCartes containing the server and target connection
+ * @param contexte output frame list
  * @param carte borrowed card view supplied by persistence
  * @param valeur current recommendation value
  * @return 1 if the frame was sent, or 0 on failure
  */
-static int envoyer_carte(void *contexte, const CarteVue *carte, size_t valeur)
+static int preparer_carte(void *contexte, const CarteVue *carte, size_t valeur)
 {
-    const DestinataireCartes *destinataire = contexte;
     char trame[TAILLE_TRAME_CARTE];
 
     return formater_carte(trame, "CARD", carte, valeur) &&
-           serveur_envoyer(destinataire->serveur, destinataire->id, trame) == 0;
+           ajouter_trame(contexte, trame);
 }
 
 /**
@@ -187,16 +223,17 @@ static void creer_carte(Application *app, Connexion id, const char *ligne)
 }
 
 /**
- * Reads the card projection from PostgreSQL and sends its CARD frames to one client.
+ * Collects the global catalogue in RAM and sends its CARD frames to one client.
  *
- * @param serveur server owning the connection
+ * @param app application owning the controller
  * @param id destination connection identifier
- * @return 1 if the list was sent, or 0 on a database or send error
+ * @return 1 if the list was sent, or 0 on a snapshot or send error
  */
-static int lister_cartes(Serveur *serveur, Connexion id)
+static int lister_cartes(Application *app, Connexion id)
 {
-    DestinataireCartes destinataire = {serveur, id};
-    return persistance_lister_cartes(envoyer_carte, &destinataire) == PERSISTANCE_OK;
+    Trames trames = {0};
+    int ok = controleur_lire_cartes(app->controleur, 0, preparer_carte, &trames);
+    return envoyer_trames(app, id, &trames, ok);
 }
 
 /**
@@ -286,30 +323,18 @@ static void noter_deconnexion(void *contexte, Serveur *serveur, Connexion id)
 }
 
 /**
- * Reads public account names from PostgreSQL and sends their USER frames to the requester.
+ * Sends the presence and current value for one account from the in-memory registry.
  *
- * @param app running application and account presence registry
- * @param id destination connection identifier
- * @return 1 if the list was sent, or 0 on a database or send error
+ * @param contexte application and destination connection
+ * @param pseudo account name
+ * @return 1 if the frame was sent
  */
-static int lister_utilisateurs(Application *app, Connexion id)
+static int envoyer_utilisateur(void *contexte, const char *pseudo)
 {
-    const char *info = getenv("SAE_DB_CONNINFO");
-    if (!info)
-        info = "host=localhost port=5432 dbname=sae_db user=sae301 connect_timeout=5";
-    PGconn *db = PQconnectdb(info);
-    PGresult *lignes = PQstatus(db) == CONNECTION_OK ?
-        PQexec(db, "SELECT pseudo FROM compte ORDER BY lower(pseudo COLLATE \"C\"), pseudo") : NULL;
-    PQfinish(db);
-
-    int ok = lignes && PQresultStatus(lignes) == PGRES_TUPLES_OK;
-    for (int i = 0; ok && i < PQntuples(lignes); i++) {
-        char trame[96];
-        ok = formater_utilisateur(app, PQgetvalue(lignes, i, 0), trame) &&
-             serveur_envoyer(app->serveur, id, trame) == 0;
-    }
-    PQclear(lignes);
-    return ok;
+    const Destinataire *destination = contexte;
+    char trame[96];
+    return formater_utilisateur(destination->app, pseudo, trame) &&
+           serveur_envoyer(destination->app->serveur, destination->id, trame) == 0;
 }
 
 /**
@@ -694,61 +719,130 @@ static void traiter_commande_carte(Application *app, Connexion id, CommandeCarte
         traiter_legitimation(app, modules->legitimations, id, pseudo, premier, carte, commande);
 }
 
-/**
- * Sends the cards, recommendations, battles, the client's votes and action history before
- * CONTEXT_END.
- *
- * @param app running application and its controllers
- * @param id destination connection identifier
- * @param pseudo authenticated requester whose votes should be included
- * @return 1 if all frames were sent, or 0 on a read, allocation or send error
- */
-static int envoyer_contexte(Application *app, Connexion id, const char *pseudo)
+/** Snapshot state for one authenticated user's context. */
+typedef struct {
+    Controleur *controleur;
+    const char *pseudo;
+    Trames trames;
+} ContextePersonnel;
+
+/** Tests current ownership and, when requested, original creation. */
+static int concerne_carte(const ContextePersonnel *contexte, uint64_t id, int inclure_createur)
 {
-    const ControleurModules *modules = controleur_modules(app->controleur);
-    size_t nb_rec = recommandations_lister(modules->recommandations, NULL, 0);
-    size_t nb_battles = battles_lister(modules->battles, NULL, 0);
-    size_t nb_votes = battles_lister_votes(modules->battles, pseudo, NULL, 0);
-    RecommandationVue *recs = nb_rec ? calloc(nb_rec, sizeof *recs) : NULL;
-    BattleVue *battles = nb_battles ? calloc(nb_battles, sizeof *battles) : NULL;
-    BattleVoteVue *votes = nb_votes ? calloc(nb_votes, sizeof *votes) : NULL;
-    int ok = (!nb_rec || recs) && (!nb_battles || battles) && (!nb_votes || votes);
+    CarteVue carte;
+    return controleur_carte_vue_verrouillee(contexte->controleur, id, &carte) &&
+           (strcasecmp(carte.proprietaire, contexte->pseudo) == 0 ||
+            (inclure_createur && strcasecmp(carte.createur, contexte->pseudo) == 0));
+}
 
-    if (ok) {
-        /* Bound each copy by its capacity. New events can also arrive as live pushes. */
-        size_t recs_lues = recommandations_lister(modules->recommandations, recs, nb_rec);
-        size_t battles_lues = battles_lister(modules->battles, battles, nb_battles);
-        size_t votes_lus = battles_lister_votes(modules->battles, pseudo, votes, nb_votes);
-        char trame[256];
-        ok = lister_cartes(app->serveur, id);
-        for (size_t i = 0; ok && i < nb_rec && i < recs_lues; i++) {
-            formater_recommandation(trame, recs[i].auteur, recs[i].carte_id, recs[i].active);
-            ok = serveur_envoyer(app->serveur, id, trame) == 0;
-        }
-        for (size_t i = 0; ok && i < nb_battles && i < battles_lues; i++) {
-            formater_battle(trame, &battles[i]);
-            ok = serveur_envoyer(app->serveur, id, trame) == 0;
-        }
-        for (size_t i = 0; ok && i < nb_votes && i < votes_lus; i++) {
-            snprintf(trame, sizeof trame, "VOTE|%" PRIu64 "|%" PRIu64,
-                     votes[i].id_battle, votes[i].id_carte);
-            ok = serveur_envoyer(app->serveur, id, trame) == 0;
-        }
-        static const char *const types[] = {"LEGITIMATION", "REVENDICATION", "AUTHENTIFICATION"};
-        LegitimationVue action;
-        for (size_t i = 0; ok && legitimations_lire(modules->legitimations, i, &action); i++) {
-            snprintf(trame, sizeof trame, "ACTION|%s|%s|%" PRIu64,
-                     types[action.type], action.auteur, action.carte_id);
-            ok = serveur_envoyer(app->serveur, id, trame) == 0;
-        }
-        if (ok)
-            ok = serveur_envoyer(app->serveur, id, "CONTEXT_END") == 0;
+/** Adds cards created or currently owned by the requesting user. */
+static int preparer_carte_personnelle(void *donnees, const CarteVue *carte, size_t valeur)
+{
+    ContextePersonnel *contexte = donnees;
+    if (strcasecmp(carte->createur, contexte->pseudo) != 0 &&
+        strcasecmp(carte->proprietaire, contexte->pseudo) != 0)
+        return 1;
+    return preparer_carte(&contexte->trames, carte, valeur);
+}
+
+/** Adds emitted recommendations and recommendations on currently owned cards, oldest first. */
+static int preparer_recommandations(ContextePersonnel *contexte, Recommandations *recommandations)
+{
+    size_t nombre = recommandations_lister_verrouillees(recommandations, NULL, 0);
+    if (!nombre)
+        return 1;
+    RecommandationVue *recs = calloc(nombre, sizeof *recs);
+    if (!recs)
+        return 0;
+    recommandations_lister_verrouillees(recommandations, recs, nombre);
+    int ok = 1;
+    while (ok && nombre) {
+        const RecommandationVue *rec = &recs[--nombre];
+        if (strcasecmp(rec->auteur, contexte->pseudo) != 0 &&
+            !concerne_carte(contexte, rec->carte_id, 0))
+            continue;
+        char trame[96];
+        formater_recommandation(trame, rec->auteur, rec->carte_id, rec->active);
+        ok = ajouter_trame(&contexte->trames, trame);
     }
-
-    free(votes);
-    free(battles);
     free(recs);
     return ok;
+}
+
+/** Adds relevant battles before the requester's own vote frames. */
+static int preparer_battles(ContextePersonnel *contexte, Battles *battles)
+{
+    size_t nombre = battles_lister_verrouillees(battles, NULL, 0);
+    if (!nombre)
+        return 1;
+    size_t nb_votes = battles_lister_votes_verrouilles(battles, contexte->pseudo, NULL, 0);
+    BattleVue *liste = calloc(nombre, sizeof *liste);
+    BattleVoteVue *votes = nb_votes ? calloc(nb_votes, sizeof *votes) : NULL;
+    int ok = liste && (!nb_votes || votes);
+
+    if (ok) {
+        battles_lister_verrouillees(battles, liste, nombre);
+        battles_lister_votes_verrouilles(battles, contexte->pseudo, votes, nb_votes);
+    }
+    size_t vote = 0;
+    for (size_t i = 0; ok && i < nombre; ++i) {
+        const BattleVue *battle = &liste[i];
+        /* Both enumerations use the same battle order. */
+        int a_vote = vote < nb_votes && votes[vote].id_battle == battle->id;
+        vote += a_vote;
+        if (!a_vote && strcasecmp(battle->createur, contexte->pseudo) != 0 &&
+            !concerne_carte(contexte, battle->carte_a, 1) &&
+            !concerne_carte(contexte, battle->carte_b, 1))
+            continue;
+        char trame[256];
+        formater_battle(trame, battle);
+        ok = ajouter_trame(&contexte->trames, trame);
+    }
+    for (size_t i = 0; ok && i < nb_votes; ++i) {
+        char trame[96];
+        snprintf(trame, sizeof trame, "VOTE|%" PRIu64 "|%" PRIu64,
+                 votes[i].id_battle, votes[i].id_carte);
+        ok = ajouter_trame(&contexte->trames, trame);
+    }
+    free(liste);
+    free(votes);
+    return ok;
+}
+
+/** Adds actions the user performed or that concern one of their cards. */
+static int preparer_action_personnelle(void *donnees, const LegitimationVue *action)
+{
+    static const char *const types[] = {"LEGITIMATION", "REVENDICATION", "AUTHENTIFICATION"};
+    ContextePersonnel *contexte = donnees;
+    if (strcasecmp(action->auteur, contexte->pseudo) != 0 &&
+        !concerne_carte(contexte, action->carte_id, 1))
+        return 1;
+    char trame[96];
+    snprintf(trame, sizeof trame, "ACTION|%s|%s|%" PRIu64,
+             types[action->type], action->auteur, action->carte_id);
+    return ajouter_trame(&contexte->trames, trame);
+}
+
+/** Collects a coherent context while all projections are under one read lock. */
+static int preparer_contexte(void *donnees)
+{
+    ContextePersonnel *contexte = donnees;
+    const ControleurModules *modules = controleur_modules(contexte->controleur);
+    return controleur_lire_cartes_verrouillees(contexte->controleur, 0,
+                                             preparer_carte_personnelle, contexte) &&
+           preparer_recommandations(contexte, modules->recommandations) &&
+           preparer_battles(contexte, modules->battles) &&
+           legitimations_visiter_verrouillees(modules->legitimations, preparer_action_personnelle,
+                                             contexte) &&
+           ajouter_trame(&contexte->trames, "CONTEXT_END");
+}
+
+/** Sends an authenticated user's snapshot after releasing the state lock. */
+static int envoyer_contexte(Application *app, Connexion id, const char *pseudo)
+{
+    ContextePersonnel contexte = {.controleur = app->controleur, .pseudo = pseudo};
+    int ok = controleur_lire_etat(app->controleur, preparer_contexte, &contexte);
+    return envoyer_trames(app, id, &contexte.trames, ok);
 }
 
 /**
@@ -773,8 +867,10 @@ static void traiter_lecture(Application *app, Connexion id, const char *ligne,
         serveur_envoyer(app->serveur, id, comptes_erreur(COMPTES_CONNEXION_INCONNUE));
         return;
     }
+    Destinataire destination = {app, id};
     int ok = contexte ? envoyer_contexte(app, id, pseudo) :
-             utilisateurs ? lister_utilisateurs(app, id) : lister_cartes(app->serveur, id);
+             utilisateurs ? persistance_lister_comptes(envoyer_utilisateur, &destination) :
+             lister_cartes(app, id);
     if (!ok)
         serveur_envoyer(app->serveur, id, comptes_erreur(COMPTES_STOCKAGE));
 }
@@ -862,6 +958,8 @@ static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, cons
         snprintf(reponse, sizeof reponse, "OK_LOGIN|%s|%zu", pseudo, valeur);
     }
     serveur_envoyer(serveur, id, reponse);
+    if (connexion && persistance_sans_base())
+        serveur_envoyer(serveur, id, "SERVER_MODE|MEMORY_ONLY");
     diffuser_utilisateur(app, pseudo);
 }
 
@@ -900,32 +998,77 @@ static int enregistrer_bloc(void *contexte, const char *action, size_t taille,
 }
 
 /**
- * Loads or initializes the chain, verifies its blocks and replays the actions in order before
- * starting the controller.
+ * Reports validation for the loaded snapshot without exposing its contents.
  *
- * @param app application receiving the verified chain and ready controller
- * @return 1 if the controller is ready, or 0 on initialization, verification or replay failure
+ * @param sortie destination stream
+ * @param verification validation result
  */
-static int restaurer_application(Application *app)
+static void afficher_anomalie(FILE *sortie, ResultatVerif verification)
 {
-    int nombre = persistance_charger_chaine(&app->chaine);
+    fprintf(sortie, "Blockchain invalide au bloc %" PRId64 " : %s\n",
+            verification.id_invalide, verification.raison);
+}
+
+/** Loads saved state or starts permanently in RAM if storage could not be read. */
+static int initialiser_stockage(Application *app)
+{
+    int nombre = persistance_connecter(NULL) == PERSISTANCE_OK ?
+        persistance_charger_chaine(&app->chaine) : PERSISTANCE_INDISPONIBLE;
     if (nombre == PERSISTANCE_ERREUR)
         return 0;
+    if (nombre > 0) {
+        ResultatVerif verification = bc_verifier(&app->chaine);
+        if (!verification.valide) {
+            afficher_anomalie(stderr, verification);
+            return -1;
+        }
+    }
+
+    int comptes = nombre >= 0 ? persistance_charger_comptes() : PERSISTANCE_INDISPONIBLE;
+    if (comptes == PERSISTANCE_ERREUR) {
+        fprintf(stderr, "Chargement des comptes impossible.\n");
+        return 0;
+    }
+    if (comptes == PERSISTANCE_INDISPONIBLE) {
+        persistance_fermer();
+        bc_liberer(&app->chaine);
+        fprintf(stderr, "[bdd] Mode memoire seule : aucune action ne sera sauvegardee.\n");
+        nombre = 0;
+    }
     if (nombre == 0 &&
         (bc_initialiser(&app->chaine, BC_DIFFICULTE_DEFAUT) != 0 ||
          persistance_sauvegarder_bloc(app->chaine.premier) != PERSISTANCE_OK))
         return 0;
 
-    ResultatVerif verification = bc_verifier(&app->chaine);
-    if (!verification.valide) {
-        fprintf(stderr, "Blockchain invalide au bloc %" PRId64 " : %s\n",
-                verification.id_invalide, verification.raison);
-        return 0;
-    }
-    /* Verification guarantees GENESIS|SERVEUR|difficulty with a valid numeric suffix. */
+    /* A verified or newly mined genesis always has a canonical difficulty suffix. */
     const char *difficulte = strrchr(app->chaine.premier->data, '|') + 1;
     app->chaine.difficulte = (int)strtol(difficulte, NULL, 10);
+    return 1;
+}
 
+/** Compares SQL projections before allowing the timer and clients to mutate the state. */
+static int synchroniser_au_demarrage(Application *app)
+{
+    if (persistance_sans_base())
+        return 1;
+    ResultatVerif verification;
+    int reconstruit;
+    if (persistance_synchroniser_etat(&app->chaine, 0, &verification, &reconstruit) != PERSISTANCE_OK) {
+        if (verification.id_invalide >= 0) {
+            afficher_anomalie(stderr, verification);
+            return -1;
+        }
+        fprintf(stderr, "Comparaison des tables derivees impossible.\n");
+        return 0;
+    }
+    if (reconstruit)
+        fprintf(stderr, "[bdd] Ecart detecte : tables derivees reconstruites.\n");
+    return 1;
+}
+
+/** Replays the verified actions, synchronizes the projection and starts the controller. */
+static int restaurer_application(Application *app)
+{
     ControleurServices services = {
         .contexte = app, .enregistrer = enregistrer_bloc,
         .informer = publier_relance_battle, .informer_fin = publier_fin_battle
@@ -936,10 +1079,87 @@ static int restaurer_application(Application *app)
     for (const Bloc *bloc = app->chaine.premier->suivant; bloc; bloc = bloc->suivant) {
         if (!controleur_rejouer(app->controleur, bloc->data, bloc->hash)) {
             fprintf(stderr, "Rejeu impossible au bloc %" PRId64 "\n", bloc->id_bloc);
-            return 0;
+            return -1;
         }
     }
+    int synchronisation = synchroniser_au_demarrage(app);
+    if (synchronisation != 1)
+        return synchronisation;
     return controleur_demarrer(app->controleur);
+}
+
+typedef struct {
+    Application *app;
+    FILE *sortie;
+} Administration;
+
+/** Verifies the RAM chain while its writers are excluded. */
+static int verifier_memoire(void *contexte)
+{
+    Administration *commande = contexte;
+    ResultatVerif verification = bc_verifier(&commande->app->chaine);
+    if (!verification.valide) {
+        afficher_anomalie(commande->sortie, verification);
+        return -1;
+    }
+    fprintf(commande->sortie, "Blockchain valide en memoire (%" PRId64 " blocs).\n",
+            commande->app->chaine.taille);
+    return 0;
+}
+
+/** Reloads the saved blocks for verify, falling back to RAM only in memory-only mode. */
+static int verifier_console(void *contexte, FILE *sortie)
+{
+    Application *app = contexte;
+    if (persistance_sans_base()) {
+        Administration commande = {app, sortie};
+        return controleur_administrer(app->controleur, verifier_memoire, &commande);
+    }
+
+    Blockchain copie = {0};
+    int nombre = persistance_charger_chaine(&copie);
+    if (nombre < 0) {
+        fprintf(sortie, "Lecture de la blockchain PostgreSQL impossible.\n");
+        return -1;
+    }
+    ResultatVerif verification = bc_verifier(&copie);
+    bc_liberer(&copie);
+    if (!verification.valide) {
+        afficher_anomalie(sortie, verification);
+        return -1;
+    }
+    fprintf(sortie, "Blockchain PostgreSQL valide (%d blocs).\n", nombre);
+    return 0;
+}
+
+/** Replaces SQL projections only after verifying the stored chain inside the transaction. */
+static int reconstruire_stockage(void *contexte)
+{
+    Administration *commande = contexte;
+    ResultatVerif verification;
+    int reconstruit;
+    if (persistance_synchroniser_etat(&commande->app->chaine, 1, &verification, &reconstruit) !=
+        PERSISTANCE_OK) {
+        if (verification.id_invalide >= 0)
+            afficher_anomalie(commande->sortie, verification);
+        else
+            fprintf(commande->sortie, "Reconstruction PostgreSQL impossible.\n");
+        return -1;
+    }
+    fprintf(commande->sortie, "Tables derivees reconstruites.\n");
+    return 0;
+}
+
+/** Serializes rebuild with block commits and reports memory-only mode explicitly. */
+static int reconstruire_console(void *contexte, FILE *sortie)
+{
+    Application *app = contexte;
+    if (persistance_sans_base()) {
+        fprintf(sortie, "Aucune table a reconstruire en mode memoire seule.\n");
+        return 0;
+    }
+    Administration commande = {app, sortie};
+    return controleur_administrer(app->controleur, reconstruire_stockage, &commande);
 }
 
 /**
@@ -988,11 +1208,15 @@ int main(int argc, char **argv)
         fprintf(stderr, "Installation des signaux impossible.\n");
         return 1;
     }
-    if (persistance_connecter(NULL) != PERSISTANCE_OK)
-        return 1;
     if (pthread_mutex_init(&app.verrou_utilisateurs, NULL) != 0) {
-        persistance_fermer();
         return 1;
+    }
+    resultat = initialiser_stockage(&app);
+    if (resultat != 1) {
+        bc_liberer(&app.chaine);
+        pthread_mutex_destroy(&app.verrou_utilisateurs);
+        persistance_fermer();
+        return resultat < 0 ? 2 : 1;
     }
     config.stockage = persistance_stockage_comptes();
     app.stockage = config.stockage;
@@ -1001,24 +1225,29 @@ int main(int argc, char **argv)
     config.deconnexion = noter_deconnexion;
     if ((serveur = serveur_creer(&config)) == NULL) {
         fprintf(stderr, "Demarrage du serveur impossible.\n");
+        bc_liberer(&app.chaine);
         pthread_mutex_destroy(&app.verrou_utilisateurs);
         persistance_fermer();
         return 1;
     }
     app.serveur = serveur;
-    if (!restaurer_application(&app)) {
+    resultat = restaurer_application(&app);
+    if (resultat != 1) {
         fprintf(stderr, "Restauration de la blockchain impossible.\n");
         controleur_detruire(app.controleur);
         bc_liberer(&app.chaine);
         serveur_detruire(serveur);
         pthread_mutex_destroy(&app.verrou_utilisateurs);
         persistance_fermer();
-        return 1;
+        return resultat < 0 ? 2 : 1;
     }
     printf("Serveur en ecoute sur le port %u (%d clients max). Commandes : stop, verify, rebuild\n",
            (unsigned)serveur_port(serveur), COMPTES_MAX_CONNEXIONS);
     fflush(stdout);
     console.serveur = serveur;
+    console.verifier = verifier_console;
+    console.reconstruire = reconstruire_console;
+    console.contexte = &app;
     console_lancee = console_demarrer(&console, &thread_console) == 0;
     resultat = serveur_executer(serveur);
     if (console_lancee)

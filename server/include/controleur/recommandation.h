@@ -140,6 +140,9 @@ size_t recommandations_actives_verrouillees(const Recommandations *r, uint64_t c
  * @return total number of recommendation entries
  */
 size_t recommandations_lister(Recommandations *r, RecommandationVue *sortie, size_t capacite);
+/** Lists recommendations while the caller holds the state lock. */
+size_t recommandations_lister_verrouillees(Recommandations *r, RecommandationVue *sortie,
+                                           size_t capacite);
 /**
  * Transfers recommendations under the shared state write lock, merging active duplicates. The
  * copied results support REC|pseudo|idPerdante|false and, when transferred,
