@@ -1,8 +1,7 @@
-/*
- * Entry point of the server: reads the configuration, installs the shutdown
- * signals, starts the console thread and runs the accept loop until a clean
- * shutdown ("stop", SIGINT or SIGTERM).
- * Usage: serveur [port] [adresse_ipv4]   (default: 8000 on all interfaces)
+/**
+ * @file main.c
+ * Runs the TCP server, dispatches requests and restores the blockchain before accepting clients.
+ * The optional arguments are the listening port and IPv4 address.
  */
 #define _POSIX_C_SOURCE 200809L
 #include "console.h"
@@ -20,11 +19,17 @@
 
 #define TAILLE_TRAME_CARTE (TAILLE_DATA + 128)
 
+/**
+ * Connected account tracked for USER presence updates.
+ */
 typedef struct {
     Connexion id;
     char pseudo[sizeof ((Compte){0}).pseudo];
 } UtilisateurConnecte;
 
+/**
+ * Server resources shared by the protocol handlers and controller callbacks.
+ */
 typedef struct {
     Serveur *serveur;
     ComptesStockage stockage;
@@ -34,9 +39,10 @@ typedef struct {
     UtilisateurConnecte utilisateurs[COMPTES_MAX_CONNEXIONS];
 } Application;
 
-/*
- * Signal handler for SIGINT and SIGTERM: only requests the shutdown, which is
- * then performed by the main thread (async-signal-safe).
+/**
+ * Requests shutdown from the SIGINT or SIGTERM handler so the main thread can stop the server.
+ *
+ * @param numero signal number supplied by the operating system
  */
 static void sur_signal(int numero)
 {
@@ -44,9 +50,10 @@ static void sur_signal(int numero)
     serveur_signal_arret();
 }
 
-/*
- * Install the shutdown handlers and ignore SIGPIPE, so a write on a socket
- * closed by a client returns an error instead of killing the server.
+/**
+ * Installs the shutdown handlers and ignores SIGPIPE so a closed socket reports a write error.
+ *
+ * @return 0 on success, or -1 if a signal handler could not be installed
  */
 static int installer_signaux(void)
 {
@@ -60,14 +67,24 @@ static int installer_signaux(void)
     return sigaction(SIGPIPE, &action, NULL);
 }
 
-/*
- * Connection receiving a card list.
+/**
+ * Connection receiving a card list from persistence.
  */
 typedef struct {
     Serveur *serveur;
     Connexion id;
 } DestinataireCartes;
 
+/**
+ * Serializes a card as a CARD or OK_CARD frame. Rejects text that would break protocol
+ * framing.
+ *
+ * @param trame output buffer of at least TAILLE_TRAME_CARTE bytes
+ * @param commande protocol command to put at the start of the frame
+ * @param carte card view to serialize
+ * @param valeur current recommendation value
+ * @return 1 on success, or 0 if the frame is invalid or too long
+ */
 static int formater_carte(char trame[static TAILLE_TRAME_CARTE], const char *commande,
                          const CarteVue *carte, size_t valeur)
 {
@@ -93,6 +110,14 @@ static int formater_carte(char trame[static TAILLE_TRAME_CARTE], const char *com
     return taille >= 0 && (size_t)taille < TAILLE_TRAME_CARTE;
 }
 
+/**
+ * Formats and sends one card to the connection requesting the list.
+ *
+ * @param contexte DestinataireCartes containing the server and target connection
+ * @param carte borrowed card view supplied by persistence
+ * @param valeur current recommendation value
+ * @return 1 if the frame was sent, or 0 on failure
+ */
 static int envoyer_carte(void *contexte, const CarteVue *carte, size_t valeur)
 {
     const DestinataireCartes *destinataire = contexte;
@@ -102,17 +127,35 @@ static int envoyer_carte(void *contexte, const CarteVue *carte, size_t valeur)
            serveur_envoyer(destinataire->serveur, destinataire->id, trame) == 0;
 }
 
+/**
+ * Output frame populated by the controller before network I/O.
+ */
 typedef struct {
     const char *commande;
     char texte[TAILLE_TRAME_CARTE];
 } TrameCarte;
 
+/**
+ * Copies a card view into an outgoing frame while the controller holds its read lock.
+ *
+ * @param contexte TrameCarte containing the command and output buffer
+ * @param carte borrowed card view supplied by the controller
+ * @param valeur current recommendation value
+ * @return 1 if the frame was formatted, or 0 on failure
+ */
 static int remplir_trame_carte(void *contexte, const CarteVue *carte, size_t valeur)
 {
     TrameCarte *trame = contexte;
     return formater_carte(trame->texte, trame->commande, carte, valeur);
 }
 
+/**
+ * Broadcasts the current card to authenticated clients after releasing the controller's read
+ * lock.
+ *
+ * @param app running server and controller
+ * @param id identifier of the card to broadcast
+ */
 static void diffuser_carte(Application *app, uint64_t id)
 {
     TrameCarte trame = {.commande = "CARD"};
@@ -120,6 +163,13 @@ static void diffuser_carte(Application *app, uint64_t id)
         serveur_diffuser(app->serveur, trame.texte);
 }
 
+/**
+ * Passes a CREATE_CARD request to the controller and sends OK_CARD after a successful commit.
+ *
+ * @param app running server and controller
+ * @param id requester's connection identifier
+ * @param ligne complete CREATE_CARD request without its line terminator
+ */
 static void creer_carte(Application *app, Connexion id, const char *ligne)
 {
     uint64_t id_carte;
@@ -136,12 +186,27 @@ static void creer_carte(Application *app, Connexion id, const char *ligne)
         diffuser_carte(app, id_carte);
 }
 
+/**
+ * Reads the card projection from PostgreSQL and sends its CARD frames to one client.
+ *
+ * @param serveur server owning the connection
+ * @param id destination connection identifier
+ * @return 1 if the list was sent, or 0 on a database or send error
+ */
 static int lister_cartes(Serveur *serveur, Connexion id)
 {
     DestinataireCartes destinataire = {serveur, id};
     return persistance_lister_cartes(envoyer_carte, &destinataire) == PERSISTANCE_OK;
 }
 
+/**
+ * Formats a USER frame with the account's current value and connection status.
+ *
+ * @param app application holding the controller and connected-user registry
+ * @param pseudo account name with its stored capitalization
+ * @param trame output buffer of at least 96 bytes
+ * @return 1 on success, or 0 if the account name or value could not be read
+ */
 static int formater_utilisateur(Application *app, const char *pseudo, char trame[96])
 {
     int connecte = 0;
@@ -162,6 +227,12 @@ static int formater_utilisateur(Application *app, const char *pseudo, char trame
     return 1;
 }
 
+/**
+ * Broadcasts the given account's current value and presence to authenticated clients.
+ *
+ * @param app running application
+ * @param pseudo account name whose state should be sent
+ */
 static void diffuser_utilisateur(Application *app, const char *pseudo)
 {
     char trame[96];
@@ -169,6 +240,13 @@ static void diffuser_utilisateur(Application *app, const char *pseudo)
         serveur_diffuser(app->serveur, trame);
 }
 
+/**
+ * Records an authenticated account in a free slot of the presence registry.
+ *
+ * @param app application owning the presence registry
+ * @param id authenticated connection identifier
+ * @param pseudo account name returned by the session manager
+ */
 static void noter_connexion(Application *app, Connexion id, const char *pseudo)
 {
     pthread_mutex_lock(&app->verrou_utilisateurs);
@@ -182,6 +260,13 @@ static void noter_connexion(Application *app, Connexion id, const char *pseudo)
     pthread_mutex_unlock(&app->verrou_utilisateurs);
 }
 
+/**
+ * Removes a connection from the presence registry and broadcasts the account's updated status.
+ *
+ * @param contexte application passed to the network callback
+ * @param serveur server invoking the callback
+ * @param id connection identifier being removed
+ */
 static void noter_deconnexion(void *contexte, Serveur *serveur, Connexion id)
 {
     Application *app = contexte;
@@ -200,7 +285,13 @@ static void noter_deconnexion(void *contexte, Serveur *serveur, Connexion id)
         diffuser_utilisateur(app, pseudo);
 }
 
-/* The persistence API has no account listing. Read only the public account names. */
+/**
+ * Reads public account names from PostgreSQL and sends their USER frames to the requester.
+ *
+ * @param app running application and account presence registry
+ * @param id destination connection identifier
+ * @return 1 if the list was sent, or 0 on a database or send error
+ */
 static int lister_utilisateurs(Application *app, Connexion id)
 {
     const char *info = getenv("SAE_DB_CONNINFO");
@@ -221,6 +312,14 @@ static int lister_utilisateurs(Application *app, Connexion id)
     return ok;
 }
 
+/**
+ * Copies the current owner's account name while the controller holds its read lock.
+ *
+ * @param contexte output buffer large enough for an account name
+ * @param carte borrowed card view supplied by the controller
+ * @param valeur card value supplied by the callback interface
+ * @return 1 after copying the owner's name
+ */
 static int copier_proprietaire(void *contexte, const CarteVue *carte, size_t valeur)
 {
     (void)valeur;
@@ -228,6 +327,12 @@ static int copier_proprietaire(void *contexte, const CarteVue *carte, size_t val
     return 1;
 }
 
+/**
+ * Broadcasts the current value and presence of the account that owns the card.
+ *
+ * @param app running application
+ * @param id identifier of the card whose owner should be updated
+ */
 static void diffuser_proprietaire(Application *app, uint64_t id)
 {
     char pseudo[sizeof ((Compte){0}).pseudo];
@@ -235,11 +340,25 @@ static void diffuser_proprietaire(Application *app, uint64_t id)
         diffuser_utilisateur(app, pseudo);
 }
 
+/**
+ * Formats a REC frame for an active or ended recommendation.
+ *
+ * @param trame output buffer of at least 96 bytes
+ * @param pseudo account that made the recommendation
+ * @param id identifier of the recommended card
+ * @param active nonzero for an active recommendation
+ */
 static void formater_recommandation(char trame[96], const char *pseudo, uint64_t id, int active)
 {
     snprintf(trame, 96, "REC|%s|%" PRIu64 "|%s", pseudo, id, active ? "true" : "false");
 }
 
+/**
+ * Calculates the number of seconds until a running battle's deadline.
+ *
+ * @param battle battle snapshot containing the deadline and state
+ * @return remaining seconds, or 0 if the battle has ended or the clock is unavailable
+ */
 static int64_t temps_battle(const BattleVue *battle)
 {
     int64_t maintenant = (int64_t)time(NULL);
@@ -247,6 +366,12 @@ static int64_t temps_battle(const BattleVue *battle)
            battle->fin_prevue > maintenant ? battle->fin_prevue - maintenant : 0;
 }
 
+/**
+ * Formats a BATTLE frame with the current score, remaining time and optional result fields.
+ *
+ * @param trame output buffer of at least 256 bytes
+ * @param battle battle snapshot to serialize
+ */
 static void formater_battle(char trame[256], const BattleVue *battle)
 {
     static const char *const types[] = {"", "ANNULATION", "VICTOIRE", "EGALITE", "TIRAGE_AU_SORT"};
@@ -262,6 +387,12 @@ static void formater_battle(char trame[256], const BattleVue *battle)
              gagnante, types[battle->type_fin], precedente);
 }
 
+/**
+ * Broadcasts a battle snapshot to authenticated clients.
+ *
+ * @param app running application
+ * @param battle battle snapshot to broadcast
+ */
 static void diffuser_battle(Application *app, const BattleVue *battle)
 {
     char trame[256];
@@ -269,6 +400,14 @@ static void diffuser_battle(Application *app, const BattleVue *battle)
     serveur_diffuser(app->serveur, trame);
 }
 
+/**
+ * Broadcasts a rematch opened by the controller. An initial battle is broadcast by its request
+ * handler.
+ *
+ * @param contexte application passed to the battle callback
+ * @param proprietaire owner name supplied by the controller callback
+ * @param id identifier of the battle that was opened
+ */
 static void publier_relance_battle(void *contexte, const char *proprietaire, uint64_t id)
 {
     Application *app = contexte;
@@ -280,6 +419,15 @@ static void publier_relance_battle(void *contexte, const char *proprietaire, uin
         diffuser_battle(app, &battle);
 }
 
+/**
+ * Broadcasts the battle result, followed by recommendation transfers and affected card and
+ * user values.
+ *
+ * @param contexte application passed to the battle callback
+ * @param battle closed battle and its outcome
+ * @param transferts borrowed array of affected recommendations
+ * @param nombre number of entries in transferts
+ */
 static void publier_fin_battle(void *contexte, const BattleVue *battle,
                                const RecommandationTransfert *transferts, size_t nombre)
 {
@@ -306,11 +454,21 @@ static void publier_fin_battle(void *contexte, const BattleVue *battle,
     diffuser_proprietaire(app, battle->gagnante);
 }
 
+/**
+ * Card and battle actions recognized by the protocol dispatcher.
+ */
 typedef enum {
     COMMANDE_INCONNUE, RECOMMEND, REPUDIATE, START_BATTLE, VOTE_BATTLE,
     LEGITIMATE, CLAIM, AUTHENTICATE, DEACTIVATE, ACTIVATE
 } CommandeCarte;
 
+/**
+ * Matches a command name to an action handled by the card and battle controllers.
+ *
+ * @param ligne request beginning with the command name
+ * @param longueur number of bytes in the command name
+ * @return matching command, or COMMANDE_INCONNUE
+ */
 static CommandeCarte commande_carte(const char *ligne, size_t longueur)
 {
     static const char *const noms[] = {
@@ -324,6 +482,14 @@ static CommandeCarte commande_carte(const char *ligne, size_t longueur)
     return COMMANDE_INCONNUE;
 }
 
+/**
+ * Parses a pipe-prefixed positive decimal identifier and advances the cursor to the next
+ * separator or end.
+ *
+ * @param champ cursor currently pointing at the expected separator
+ * @param id output identifier on success
+ * @return 1 on success, or 0 for a missing, invalid or overflowing identifier
+ */
 static int lire_id(const char **champ, uint64_t *id)
 {
     const char *p = *champ;
@@ -341,6 +507,18 @@ static int lire_id(const char **champ, uint64_t *id)
     return valeur != 0;
 }
 
+/**
+ * Dispatches a recommendation or repudiation, then sends the result and broadcasts updated
+ * values.
+ *
+ * @param app running application
+ * @param recommandations recommendation controller
+ * @param id requester's connection identifier
+ * @param pseudo authenticated requester's account name
+ * @param carte_id identifier of the requested card
+ * @param carte target card, or NULL if it does not exist
+ * @param recommander nonzero to recommend and zero to repudiate
+ */
 static void traiter_recommandation(Application *app, Recommandations *recommandations,
                                    Connexion id, const char *pseudo, uint64_t carte_id,
                                    Carte *carte, int recommander)
@@ -362,6 +540,18 @@ static void traiter_recommandation(Application *app, Recommandations *recommanda
     diffuser_proprietaire(app, carte_id);
 }
 
+/**
+ * Dispatches a legitimation, ownership claim or authentication and publishes the committed
+ * action.
+ *
+ * @param app running application
+ * @param legitimations legitimation controller
+ * @param id requester's connection identifier
+ * @param pseudo authenticated requester's account name
+ * @param carte_id identifier of the requested card
+ * @param carte target card, or NULL if it does not exist
+ * @param commande legitimation, claim or authentication command
+ */
 static void traiter_legitimation(Application *app, Legitimations *legitimations,
                                  Connexion id, const char *pseudo, uint64_t carte_id,
                                  Carte *carte, CommandeCarte commande)
@@ -400,6 +590,16 @@ static void traiter_legitimation(Application *app, Legitimations *legitimations,
     }
 }
 
+/**
+ * Dispatches a card activation or deactivation and broadcasts the card after success.
+ *
+ * @param app running application
+ * @param inactivations card status controller
+ * @param id requester's connection identifier
+ * @param carte_id identifier of the requested card
+ * @param carte target card, or NULL if it does not exist
+ * @param activer nonzero to activate and zero to deactivate
+ */
 static void traiter_statut(Application *app, Inactivations *inactivations,
                            Connexion id, uint64_t carte_id, Carte *carte, int activer)
 {
@@ -415,6 +615,17 @@ static void traiter_statut(Application *app, Inactivations *inactivations,
     diffuser_carte(app, carte_id);
 }
 
+/**
+ * Opens a battle or records a vote, sends the acknowledgment and broadcasts the resulting
+ * battle state.
+ *
+ * @param app running application
+ * @param battles battle controller
+ * @param id requester's connection identifier
+ * @param premier first card identifier on creation, or battle identifier for a vote
+ * @param second second card identifier on creation, or voted card identifier
+ * @param lancer nonzero to open a battle and zero to vote
+ */
 static void traiter_battle(Application *app, Battles *battles, Connexion id,
                            uint64_t premier, uint64_t second, int lancer)
 {
@@ -445,6 +656,15 @@ static void traiter_battle(Application *app, Battles *battles, Connexion id,
     diffuser_battle(app, &battle);
 }
 
+/**
+ * Validates numeric arguments and the client session before calling the appropriate action
+ * controller.
+ *
+ * @param app running application
+ * @param id requester's connection identifier
+ * @param commande recognized card or battle action
+ * @param champs request suffix starting at the first argument separator
+ */
 static void traiter_commande_carte(Application *app, Connexion id, CommandeCarte commande,
                                   const char *champs)
 {
@@ -474,6 +694,15 @@ static void traiter_commande_carte(Application *app, Connexion id, CommandeCarte
         traiter_legitimation(app, modules->legitimations, id, pseudo, premier, carte, commande);
 }
 
+/**
+ * Sends the cards, recommendations, battles, the client's votes and action history before
+ * CONTEXT_END.
+ *
+ * @param app running application and its controllers
+ * @param id destination connection identifier
+ * @param pseudo authenticated requester whose votes should be included
+ * @return 1 if all frames were sent, or 0 on a read, allocation or send error
+ */
 static int envoyer_contexte(Application *app, Connexion id, const char *pseudo)
 {
     const ControleurModules *modules = controleur_modules(app->controleur);
@@ -522,6 +751,16 @@ static int envoyer_contexte(Application *app, Connexion id, const char *pseudo)
     return ok;
 }
 
+/**
+ * Checks that a read command has no arguments and sends the requested data to an authenticated
+ * client.
+ *
+ * @param app running application
+ * @param id requester's connection identifier
+ * @param ligne request suffix immediately after the command name
+ * @param contexte nonzero to send the dashboard context
+ * @param utilisateurs nonzero to list users when context was not requested
+ */
 static void traiter_lecture(Application *app, Connexion id, const char *ligne,
                             int contexte, int utilisateurs)
 {
@@ -540,8 +779,13 @@ static void traiter_lecture(Application *app, Connexion id, const char *ligne,
         serveur_envoyer(app->serveur, id, comptes_erreur(COMPTES_STOCKAGE));
 }
 
-/*
- * Handles account and card commands, and the dashboard context.
+/**
+ * Dispatches one TCP request and maps protocol or controller failures to error frames.
+ *
+ * @param contexte running application passed to the network callback
+ * @param serveur server receiving the request
+ * @param id requester's connection identifier
+ * @param ligne complete request without its line terminator
  */
 static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, const char *ligne)
 {
@@ -621,7 +865,16 @@ static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, cons
     diffuser_utilisateur(app, pseudo);
 }
 
-/* The controller holds its chain lock while this callback commits a block. */
+/**
+ * Mines and durably commits an action while the controller holds the chain lock, then appends
+ * the block in memory.
+ *
+ * @param contexte application owning the blockchain
+ * @param action NUL-terminated action payload
+ * @param taille payload length in bytes excluding the terminator
+ * @param hash output buffer for the committed block hash and its terminator
+ * @return 1 after the block is committed and appended, or 0 on failure
+ */
 static int enregistrer_bloc(void *contexte, const char *action, size_t taille,
                            char hash[TAILLE_HASH + 1])
 {
@@ -646,6 +899,13 @@ static int enregistrer_bloc(void *contexte, const char *action, size_t taille,
     return 1;
 }
 
+/**
+ * Loads or initializes the chain, verifies its blocks and replays the actions in order before
+ * starting the controller.
+ *
+ * @param app application receiving the verified chain and ready controller
+ * @return 1 if the controller is ready, or 0 on initialization, verification or replay failure
+ */
 static int restaurer_application(Application *app)
 {
     int nombre = persistance_charger_chaine(&app->chaine);
@@ -682,9 +942,13 @@ static int restaurer_application(Application *app)
     return controleur_demarrer(app->controleur);
 }
 
-/*
- * Parse "[port] [adresse]" into the configuration. Return 0 on success and -1
- * on an invalid port.
+/**
+ * Reads the optional listening port and IPv4 address into the server configuration.
+ *
+ * @param argc number of command-line arguments
+ * @param argv command-line argument array
+ * @param config server configuration receiving the port and address
+ * @return 0 on success, or -1 if the supplied port is invalid
  */
 static int lire_arguments(int argc, char **argv, ServeurConfig *config)
 {
@@ -700,9 +964,13 @@ static int lire_arguments(int argc, char **argv, ServeurConfig *config)
     return 0;
 }
 
-/*
- * Start the server, wait for its clean shutdown and release every resource.
- * Return 0 after a clean shutdown and 1 on a startup or runtime error.
+/**
+ * Initializes persistence and the controller, runs the server and releases its resources after
+ * shutdown.
+ *
+ * @param argc number of command-line arguments
+ * @param argv command-line argument array containing the optional port and IPv4 address
+ * @return 0 after a clean shutdown, or 1 on startup or runtime failure
  */
 int main(int argc, char **argv)
 {
