@@ -6,6 +6,7 @@
 #define PERSISTANCE_H
  
 #include "blockchain.h"
+#include "controleur/carte.h"
 #include "controleur/compte.h"
  
 /**All functions that can fail return either DB_OK or DB_ERR.
@@ -38,6 +39,10 @@ int  persistance_reconstruire_etat(const Blockchain *bc);
  
 /** Adapter for the accounts module: find / insert an account in PostgreSQL. */
 ComptesStockage persistance_stockage_comptes(void);
+
+/** Visits the current cards. The card strings are valid only during the callback.
+ * The callback returns 1 to continue, or 0 to stop with an error. */
+int persistance_lister_cartes(int (*visiter)(void *, const CarteVue *, size_t), void *contexte);
  
 #ifdef SAE_TESTING
 /** TESTS ONLY: empties every table. */

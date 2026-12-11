@@ -480,3 +480,54 @@ ComptesStockage persistance_stockage_comptes(void)
  
     return stockage;
 }
+
+int persistance_lister_cartes(int (*visiter)(void *, const CarteVue *, size_t), void *contexte)
+{
+    PGresult *resultat = NULL;
+    int retour = PERSISTANCE_OK;
+
+    pthread_mutex_lock(&g_verrou);
+    if (connexion_prete()) {
+        resultat = PQexec(g_connexion,
+            "SELECT c.id_carte, c.titre, c.ville, c.pays, c.description, "
+            "c.image_url, c.credit_image, c.proprietaire, c.createur, "
+            "c.statut, c.nb_recommandations, (a.id_carte IS NOT NULL) "
+            "FROM carte c LEFT JOIN authentification a "
+            "ON a.id_carte=c.id_carte AND a.bloc_fin IS NULL ORDER BY c.id_carte");
+    }
+    pthread_mutex_unlock(&g_verrou);
+
+    if (!resultat || PQresultStatus(resultat) != PGRES_TUPLES_OK) {
+        if (resultat)
+            fprintf(stderr, "[bdd] lecture des cartes : %s", PQresultErrorMessage(resultat));
+        PQclear(resultat);
+        return PERSISTANCE_ERREUR;
+    }
+    /* PGresult owns the rows, so sending over TCP need not hold the database lock. */
+    for (int i = 0; i < PQntuples(resultat); i++) {
+        const char *statut = PQgetvalue(resultat, i, 9);
+        CarteVue carte = {
+            .id = strtoumax(PQgetvalue(resultat, i, 0), NULL, 10),
+            .createur = PQgetvalue(resultat, i, 8),
+            .proprietaire = PQgetvalue(resultat, i, 7),
+            .statut = strcmp(statut, "ACTIVE") == 0 ? ACTIVE :
+                      strcmp(statut, "INACTIVE") == 0 ? INACTIVE : ARCHIVEE,
+            .champs = {
+                .titre = PQgetvalue(resultat, i, 1),
+                .ville = PQgetvalue(resultat, i, 2),
+                .pays = PQgetvalue(resultat, i, 3),
+                .description = PQgetvalue(resultat, i, 4),
+                .image_url = PQgetvalue(resultat, i, 5),
+                .credit_image = PQgetvalue(resultat, i, 6)
+            },
+            .verifiee = PQgetvalue(resultat, i, 11)[0] == 't'
+        };
+        size_t valeur = strtoumax(PQgetvalue(resultat, i, 10), NULL, 10);
+        if (!visiter(contexte, &carte, valeur)) {
+            retour = PERSISTANCE_ERREUR;
+            break;
+        }
+    }
+    PQclear(resultat);
+    return retour;
+}

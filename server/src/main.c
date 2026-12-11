@@ -9,6 +9,7 @@
 #include "controleur/erreur.h"
 #include "persistance.h"
 #include "serveur.h"
+#include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +42,53 @@ static int installer_signaux(void)
 }
 
 /*
- * Handles account commands and returns the canonical identity on login.
+ * Connection receiving a card list.
+ */
+typedef struct {
+    Serveur *serveur;
+    Connexion id;
+} DestinataireCartes;
+
+static int envoyer_carte(void *contexte, const CarteVue *carte, size_t valeur)
+{
+    const DestinataireCartes *destinataire = contexte;
+    const CarteChamps *champs = &carte->champs;
+    const char *statut = carte->statut == ACTIVE ? "ACTIVE" :
+                        carte->statut == INACTIVE ? "INACTIVE" : "ARCHIVEE";
+    const char *textes[] = {champs->titre, champs->ville, champs->pays,
+                           champs->description, champs->image_url, champs->credit_image,
+                           carte->proprietaire, carte->createur};
+    char trame[TAILLE_DATA + 128];
+
+    for (size_t i = 0; i < sizeof textes / sizeof textes[0]; i++) {
+        if (strpbrk(textes[i], "|\r\n"))
+            return 0;
+    }
+
+    int taille = snprintf(trame, sizeof trame,
+        "CARD|%" PRIu64 "|%s|%s|%s|%s|%s|%s|%s|%s|%s|%zu|%s", carte->id,
+        champs->titre, champs->ville, champs->pays, champs->description,
+        champs->image_url, champs->credit_image, carte->proprietaire,
+        carte->createur, statut, valeur, carte->verifiee ? "true" : "false");
+    return taille >= 0 && (size_t)taille < sizeof trame &&
+           serveur_envoyer(destinataire->serveur, destinataire->id, trame) == 0;
+}
+
+static void lister_cartes(Serveur *serveur, Connexion id)
+{
+    char pseudo[sizeof ((Compte){0}).pseudo];
+    DestinataireCartes destinataire = {serveur, id};
+
+    if (!comptes_session(serveur_comptes(serveur), id, pseudo)) {
+        serveur_envoyer(serveur, id, comptes_erreur(COMPTES_CONNEXION_INCONNUE));
+        return;
+    }
+    if (persistance_lister_cartes(envoyer_carte, &destinataire) != PERSISTANCE_OK)
+        serveur_envoyer(serveur, id, comptes_erreur(COMPTES_STOCKAGE));
+}
+
+/*
+ * Handles account commands and the card list requested by the client.
  */
 static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, const char *ligne)
 {
@@ -57,6 +104,13 @@ static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, cons
     char reponse[sizeof "OK_REGISTER|" + sizeof pseudo - 1];
     ComptesResultat resultat;
 
+    if (longueur == sizeof "LIST_CARDS" - 1 && strncmp(ligne, "LIST_CARDS", longueur) == 0) {
+        if (ligne[longueur] == '\0')
+            lister_cartes(serveur, id);
+        else
+            serveur_envoyer(serveur, id, SERVEUR_ERREUR_SYNTAXE);
+        return;
+    }
     if (!inscription && !connexion) {
         serveur_envoyer(serveur, id, SERVEUR_ERREUR_COMMANDE);
         return;
