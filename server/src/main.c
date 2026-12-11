@@ -74,7 +74,7 @@ static int envoyer_carte(void *contexte, const CarteVue *carte, size_t valeur)
            serveur_envoyer(destinataire->serveur, destinataire->id, trame) == 0;
 }
 
-static void lister_cartes(Serveur *serveur, Connexion id)
+static void lister_cartes(Serveur *serveur, Connexion id, int terminer_contexte)
 {
     char pseudo[sizeof ((Compte){0}).pseudo];
     DestinataireCartes destinataire = {serveur, id};
@@ -85,10 +85,12 @@ static void lister_cartes(Serveur *serveur, Connexion id)
     }
     if (persistance_lister_cartes(envoyer_carte, &destinataire) != PERSISTANCE_OK)
         serveur_envoyer(serveur, id, comptes_erreur(COMPTES_STOCKAGE));
+    else if (terminer_contexte)
+        serveur_envoyer(serveur, id, "CONTEXT_END");
 }
 
 /*
- * Handles account commands and the card list requested by the client.
+ * Handles account commands, card lists and the dashboard context.
  */
 static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, const char *ligne)
 {
@@ -99,14 +101,17 @@ static void traiter_requete(void *contexte, Serveur *serveur, Connexion id, cons
                      strncmp(ligne, "REGISTER", longueur) == 0;
     int connexion = longueur == sizeof "LOGIN" - 1 &&
                    strncmp(ligne, "LOGIN", longueur) == 0;
+    int contexte_demande = longueur == sizeof "GET_CONTEXT" - 1 &&
+                           strncmp(ligne, "GET_CONTEXT", longueur) == 0;
     const char *debut, *separateur;
     char pseudo[sizeof ((Compte){0}).pseudo];
     char reponse[sizeof "OK_REGISTER|" + sizeof pseudo - 1];
     ComptesResultat resultat;
 
-    if (longueur == sizeof "LIST_CARDS" - 1 && strncmp(ligne, "LIST_CARDS", longueur) == 0) {
+    if (contexte_demande ||
+        (longueur == sizeof "LIST_CARDS" - 1 && strncmp(ligne, "LIST_CARDS", longueur) == 0)) {
         if (ligne[longueur] == '\0')
-            lister_cartes(serveur, id);
+            lister_cartes(serveur, id, contexte_demande);
         else
             serveur_envoyer(serveur, id, SERVEUR_ERREUR_SYNTAXE);
         return;
